@@ -1,1 +1,6 @@
 sample_id,filename,language,noise_level,duration_sec,source
+S01,raw/en/S01.mpeg,en,clean,25,recorded
+S02,raw/en/S02.mpeg,en,clean,15,recorded
+S03,raw/en/S03.mpeg,en,clean,56,recorded
+S04,raw/en/S04.mpeg,en,clean,36,recorded
+S05,raw/en/S05.mpeg,en,clean,19,recorded
