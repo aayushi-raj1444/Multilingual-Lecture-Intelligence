@@ -11,4 +11,9 @@ S09,new_recordings/S09.mpeg,en,clean,57,recorded
 S10,new_recordings/S10.mpeg,en,clean,40,recorded
 S11,new_recordings/S11.mpeg,en,clean,42,recorded
 S12,new_recordings/S12.mpeg,en,clean,59,recorded
+S01N,noisy/S01_noisy.mpeg,en,synthetic_white_noise,25,generated_from_S01
+S02N,noisy/S02_noisy.mpeg,en,synthetic_white_noise,15,generated_from_S02
+S03N,noisy/S03_noisy.mpeg,en,synthetic_white_noise,56,generated_from_S03
+S04N,noisy/S04_noisy.mpeg,en,synthetic_white_noise,36,generated_from_S04
+S05N,noisy/S05_noisy.mpeg,en,synthetic_white_noise,19,generated_from_S05
 
