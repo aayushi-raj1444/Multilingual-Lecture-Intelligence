@@ -1,7 +1,7 @@
-﻿.venv/
+.venv/
 venv/
 __pycache__/
 *.py[cod]
 temp_*.wav
-outputs/*.json
+outputs/**/*.json
 .vscode/

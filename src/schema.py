@@ -30,6 +30,15 @@ class ExtractedInformation(BaseModel):
     topic: Optional[str] = None
     keywords: List[str] = Field(default_factory=list)
 
+class ModelMetadata(BaseModel):
+    """Whisper inference settings and clip metadata for reproducibility."""
+    model_name: str
+    device: str
+    compute_type: str
+    beam_size: int
+    vad_filter: bool
+    language_mode: str = "auto"
+    duration_sec: Optional[float] = None
 
 class LectureOutput(BaseModel):
     """Top-level v1 JSON contract for NEBULA."""
@@ -41,6 +50,7 @@ class LectureOutput(BaseModel):
         description="File-level ISO language code (e.g., 'en', 'hi', 'gu')",
     )
     language_probability: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    model_metadata: Optional[ModelMetadata] = None
     acoustic_stats: Optional[AcousticStats] = None
     segments: List[Segment] = Field(default_factory=list)
     extracted_information: ExtractedInformation = Field(
