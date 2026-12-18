@@ -1,0 +1,8 @@
+{
+  "lecture_id": "S01_noisy",
+  "audio_file": "S01_noisy.mpeg",
+  "language": "en",
+  "noise_level": "noisy",
+  "reference_text": "Exact manually verified transcript of what the speaker said in S01_noisy.mpeg.",
+  "expected_keywords": []
+}
