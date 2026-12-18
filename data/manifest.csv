@@ -16,3 +16,6 @@ S02N,noisy/S02_noisy.mpeg,en,synthetic_white_noise,15,generated_from_S02
 S03N,noisy/S03_noisy.mpeg,en,synthetic_white_noise,56,generated_from_S03
 S04N,noisy/S04_noisy.mpeg,en,synthetic_white_noise,36,generated_from_S04
 S05N,noisy/S05_noisy.mpeg,en,synthetic_white_noise,19,generated_from_S05
+S13,new_recordings/S13.mpeg,en,clean,34,recorded
+S14,new_recordings/S14.mpeg,en,clean,90,recorded
+S15,new_recordings/S15.mpeg,en,clean,56,recorded
