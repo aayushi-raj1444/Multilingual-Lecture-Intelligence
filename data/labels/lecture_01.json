@@ -1,0 +1,8 @@
+{
+  "lecture_id": "lecture_01",
+  "audio_file": "lecture_01.wav",
+  "language": "en",
+  "noise_level": "clean",
+  "reference_text": "",
+  "expected_keywords": []
+}

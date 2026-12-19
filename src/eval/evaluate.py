@@ -99,18 +99,18 @@ def evaluate(labels_dir: Path, pred_dir: Path, csv_out: Optional[Path] = None) -
             "status": note,
         })
 
-    print(f"\n{'ID':<14} {'LANG':<6} {'NOISE':<10} {'WER':>8} {'CER':>8}  STATUS")
-    print("-" * 68)
+    print(f"\n{'ID':<22} {'LANG':<6} {'NOISE':<10} {'WER':>8} {'CER':>8}  STATUS")
+    print("-" * 76)
     for r in rows:
         print(
-            f"{r['lecture_id']:<14} {r['language']:<6} {r['noise_level']:<10} "
+            f"{r['lecture_id']:<22} {r['language']:<6} {r['noise_level']:<10} "
             f"{r['wer']*100:>7.2f}% {r['cer']*100:>7.2f}%  {r['status']}"
         )
 
     avg_wer = sum(r["wer"] for r in rows) / len(rows)
     avg_cer = sum(r["cer"] for r in rows) / len(rows)
     failed = sum(1 for r in rows if r["status"] != "ok")
-    print("-" * 68)
+    print("-" * 76)
     print(f"TOTAL FILES: {len(rows)} | FAILED/MISSING: {failed} | AVG WER: {avg_wer*100:.2f}% | AVG CER: {avg_cer*100:.2f}%\n")
 
     if csv_out is not None:

@@ -1,0 +1,8 @@
+{
+  "lecture_id": "sample_1",
+  "audio_file": "sample_1.mp3",
+  "language": "hi",
+  "noise_level": "clean",
+  "reference_text": "",
+  "expected_keywords": []
+}
