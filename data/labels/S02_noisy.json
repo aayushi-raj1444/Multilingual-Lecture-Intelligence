@@ -1,8 +1,0 @@
-{
-  "lecture_id": "S02_noisy",
-  "audio_file": "S02_noisy.mpeg",
-  "language": "en",
-  "noise_level": "noisy",
-  "reference_text": "The coffee break. Every afternoon, Mike takes a break from work to grab a coffee at the local cafe. He chats with the barista and enjoys his favorite cappuccino. This small break helps him recharge and stay focused for the rest of the day.",
-  "expected_keywords": []
-}
