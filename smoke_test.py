@@ -5,7 +5,7 @@ import numpy as np
 from faster_whisper import WhisperModel
 from src.schema import LectureOutput, Segment
 
-AUDIO_PATH = Path("data/raw/en/S01.mpeg")
+AUDIO_PATH = Path("data/raw/en/lecture_01.wav")
 TEMP_WAV = Path("temp_16k_mono.wav")
 
 
