@@ -1,0 +1,107 @@
+[
+  {
+    "start": 0.11,
+    "end": 7.71,
+    "text": "Welcome, everybody, to a new episode of Medical Engineering, and today we want to continue"
+  },
+  {
+    "start": 7.71,
+    "end": 15.35,
+    "text": "talking about our lecture, and in particular, we want to start introducing System Theory."
+  },
+  {
+    "start": 15.35,
+    "end": 20.23,
+    "text": "So I know this will be a bit mappy, but I try to put in a lot of examples such that you"
+  },
+  {
+    "start": 20.23,
+    "end": 22.47,
+    "text": "can follow this more easily."
+  },
+  {
+    "start": 22.47,
+    "end": 29.17,
+    "text": "So this will be a couple of lecture videos where we actually do have math in there, but I"
+  },
+  {
+    "start": 29.17,
+    "end": 34.25,
+    "text": "try to make it as easily digestible as possible."
+  },
+  {
+    "start": 34.25,
+    "end": 39.71,
+    "text": "So looking forward into exploring with you some System Theory."
+  },
+  {
+    "start": 39.71,
+    "end": 46.37,
+    "text": "So our topic today is System Theory, and we want to start with a short recap why we"
+  },
+  {
+    "start": 46.37,
+    "end": 52.21,
+    "text": "actually need System Theory and what kind of images we're dealing with, what kind of"
+  },
+  {
+    "start": 52.21,
+    "end": 58.93,
+    "text": "data we're dealing with in medical imaging and why System Theory might be useful to understand"
+  },
+  {
+    "start": 58.93,
+    "end": 63.37,
+    "text": "the general basics of our systems."
+  },
+  {
+    "start": 63.37,
+    "end": 68.51,
+    "text": "So you remember that we had the different imaging modalities, and those modalities had"
+  },
+  {
+    "start": 68.51,
+    "end": 73.69,
+    "text": "very different appearance, they had very different contrasts, and we've seen the examples"
+  },
+  {
+    "start": 73.69,
+    "end": 82.01,
+    "text": "from CT, to X-ray, to angiography, MR, specced, and also ultrasound."
+  },
+  {
+    "start": 82.01,
+    "end": 87.39,
+    "text": "So we've seen we have many, many different modalities, and all of those modalities have"
+  },
+  {
+    "start": 87.39,
+    "end": 89.63,
+    "text": "very different properties."
+  },
+  {
+    "start": 89.63,
+    "end": 95.87,
+    "text": "In particular, they're very different in terms of the sensitivity, so the amount of molecules"
+  },
+  {
+    "start": 95.87,
+    "end": 101.31,
+    "text": "or the amount of different material that you can visualize in terms of contrast, we've seen"
+  },
+  {
+    "start": 101.31,
+    "end": 108.51,
+    "text": "that MRI and CT, they need kind of lots of material in order to generate contrast, but they"
+  },
+  {
+    "start": 108.51,
+    "end": 111.47,
+    "text": "also have a very fine resolution."
+  },
+  {
+    "start": 111.47,
+    "end": 114.15,
+    "text": "On the other hand, the nuclear imaging."
+  }
+]
