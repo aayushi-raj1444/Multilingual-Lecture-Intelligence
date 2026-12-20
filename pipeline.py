@@ -1,54 +1,96 @@
 import argparse
 import tempfile
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import numpy as np
-import soundfile as sf
 from faster_whisper import WhisperModel
 
 from src.asr.transcribe import (
+    AUDIO_EXTENSIONS,
     collect_audio_files,
+    load_audio_ffmpeg,
     save_output,
     transcribe_audio,
 )
 from src.schema import AcousticStats, LectureOutput
 
 
+def make_error_output(
+    lecture_id: str,
+    audio_file: str,
+    error_msg: str,
+    preprocessed: bool = False,
+) -> LectureOutput:
+    """Create a schema-validated fallback error JSON object."""
+    return LectureOutput(
+        lecture_id=lecture_id or "unknown",
+        audio_file=audio_file or "unknown",
+        preprocessed=preprocessed,
+        detected_language=None,
+        language_probability=None,
+        segments=[],
+        status="error",
+        error=error_msg,
+    )
+
+
+def validate_audio_input(audio_path: Path) -> None:
+    """Reject missing, unsupported, or 0-byte files before DSP/ASR runs."""
+    if not audio_path.exists() or not audio_path.is_file():
+        raise FileNotFoundError(f"Audio file not found: {audio_path}")
+    if audio_path.suffix.lower() not in AUDIO_EXTENSIONS:
+        raise ValueError(
+            f"Unsupported audio format '{audio_path.suffix or 'none'}' for {audio_path.name}"
+        )
+    if audio_path.stat().st_size == 0:
+        raise ValueError(f"Audio file is empty (0 bytes): {audio_path.name}")
+
+
+def to_acoustic_stats(raw_stats: Any) -> Optional[AcousticStats]:
+    """Normalize teammate's acoustic metrics into the locked AcousticStats model."""
+    if raw_stats is None:
+        return None
+    if isinstance(raw_stats, AcousticStats):
+        return raw_stats
+    if isinstance(raw_stats, dict):
+        return AcousticStats(
+            rms_volume=raw_stats.get("rms_volume", raw_stats.get("rms")),
+            estimated_snr_db=raw_stats.get(
+                "estimated_snr_db", raw_stats.get("snr_db")
+            ),
+            clipping_ratio=raw_stats.get(
+                "clipping_ratio", raw_stats.get("clipping")
+            ),
+        )
+    return AcousticStats(
+        rms_volume=getattr(raw_stats, "rms_volume", None),
+        estimated_snr_db=getattr(raw_stats, "estimated_snr_db", None),
+        clipping_ratio=getattr(raw_stats, "clipping_ratio", None),
+    )
+
+
 def run_preprocess(
-    audio_path: Path, temp_dir: Path, apply_denoising: bool = True
-) -> Tuple[np.ndarray, AcousticStats]:
-    """Run teammate's preprocessing in temp_dir and return (1-D float32 audio, AcousticStats)."""
+    audio_path: Path, temp_dir: Path
+) -> Tuple[np.ndarray, Optional[AcousticStats]]:
+    """Run teammate's src/audio/preprocess.py in temp_dir and return (float32_audio, AcousticStats)."""
     from src.audio.preprocess import calculate_acoustic_metrics, preprocess_audio
 
-    cleaned_wav = temp_dir / f"{audio_path.stem}_processed.wav"
-    preprocess_audio(
+    temp_out_wav = temp_dir / f"{audio_path.stem}_processed.wav"
+    cleaned_path = preprocess_audio(
         input_path=str(audio_path),
-        output_path=str(cleaned_wav),
-        apply_denoising=apply_denoising,
+        output_path=str(temp_out_wav),
+        apply_denoising=True,
     )
 
-    audio_array, _ = sf.read(cleaned_wav, dtype="float32")
-    if audio_array.ndim > 1:
-        audio_array = audio_array.mean(axis=1)
-    audio_array = np.ascontiguousarray(audio_array, dtype=np.float32)
-
-    raw_metrics = calculate_acoustic_metrics(audio_array)
-    stats = AcousticStats(
-        rms_volume=round(raw_metrics["rms_volume"], 6),
-        estimated_snr_db=(
-            round(raw_metrics["estimated_snr_db"], 4)
-            if raw_metrics["estimated_snr_db"] is not None
-            else None
-        ),
-        clipping_ratio=round(raw_metrics["clipping_ratio"], 6),
-    )
-    return audio_array, stats
+    audio_array = load_audio_ffmpeg(Path(cleaned_path))
+    raw_stats = calculate_acoustic_metrics(audio_array)
+    return audio_array, to_acoustic_stats(raw_stats)
 
 
 def process_file(
     audio_path: Path,
-    model: WhisperModel,
+    model: Any,
     output_path: Path,
     lecture_id: str,
     use_preprocess: bool,
@@ -58,20 +100,16 @@ def process_file(
     beam_size: int = 5,
     vad_filter: bool = True,
 ) -> LectureOutput:
-    """Run one clip through optional preprocessing -> faster-whisper -> validated JSON."""
+    """Run one file through validation -> optional preprocess -> ASR -> JSON without crashing."""
     try:
+        validate_audio_input(audio_path)
+
         audio_array: Optional[np.ndarray] = None
         acoustic_stats: Optional[AcousticStats] = None
 
         if use_preprocess:
-            if not audio_path.exists() or not audio_path.is_file():
-                raise FileNotFoundError(f"Audio file not found: {audio_path}")
-            # Temp folder auto-deletes after loading so data/raw and data/noisy stay untouched
             with tempfile.TemporaryDirectory(prefix="nebula_prep_") as tmp:
                 audio_array, acoustic_stats = run_preprocess(audio_path, Path(tmp))
-
-        # Avoid double-VAD trimming: preprocess_audio() already ran Riya's tuned SileroVAD
-        effective_vad = False if use_preprocess else vad_filter
 
         result = transcribe_audio(
             audio_path=audio_path,
@@ -80,7 +118,7 @@ def process_file(
             device=device,
             compute_type=compute_type,
             beam_size=beam_size,
-            vad_filter=effective_vad,
+            vad_filter=vad_filter,
             preprocessed=use_preprocess,
             audio_array=audio_array,
             lecture_id=lecture_id,
@@ -90,12 +128,11 @@ def process_file(
             result.acoustic_stats = acoustic_stats
 
     except Exception as exc:
-        result = LectureOutput(
+        result = make_error_output(
             lecture_id=lecture_id,
             audio_file=audio_path.name,
+            error_msg=str(exc),
             preprocessed=use_preprocess,
-            status="error",
-            error=str(exc),
         )
 
     save_output(result, output_path)
@@ -110,7 +147,7 @@ def main() -> None:
         "--input",
         type=Path,
         required=True,
-        help="Path to one audio file or a directory of clips.",
+        help="Path to one audio file or a directory of audio clips.",
     )
     parser.add_argument(
         "--output-dir",
@@ -134,14 +171,22 @@ def main() -> None:
     parser.add_argument(
         "--no-vad",
         action="store_true",
-        help="Disable built-in Silero VAD when running with --no-preprocess.",
+        help="Disable built-in Silero VAD filtering.",
     )
     args = parser.parse_args()
 
     use_preprocess = not args.no_preprocess
     audio_files = collect_audio_files(args.input)
     if not audio_files:
-        print(f"No supported audio files found in: {args.input}")
+        fallback = make_error_output(
+            lecture_id=args.input.stem or "empty_input",
+            audio_file=args.input.name or str(args.input),
+            error_msg=f"No supported audio files found in: {args.input}",
+            preprocessed=use_preprocess,
+        )
+        out_path = args.output_dir / f"{fallback.lecture_id}_error.json"
+        save_output(fallback, out_path)
+        print(f"[ERROR] {fallback.error} -> {out_path}")
         return
 
     mode = "PREPROCESSED" if use_preprocess else "RAW (no-preprocess)"
@@ -149,10 +194,32 @@ def main() -> None:
         f"Mode: {mode} | Loading faster-whisper '{args.model}' "
         f"({args.device}, {args.compute_type})..."
     )
-    model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
+
+    try:
+        model = WhisperModel(
+            args.model, device=args.device, compute_type=args.compute_type
+        )
+    except Exception as exc:
+        for audio_path in audio_files:
+            rel_path = (
+                audio_path.relative_to(args.input)
+                if args.input.is_dir()
+                else Path(audio_path.name)
+            )
+            out_path = args.output_dir / rel_path.with_suffix(".json")
+            err_result = make_error_output(
+                lecture_id=audio_path.stem,
+                audio_file=audio_path.name,
+                error_msg=f"Model initialization failed: {exc}",
+                preprocessed=use_preprocess,
+            )
+            save_output(err_result, out_path)
+            print(f"  [ERROR] {err_result.error} -> {out_path}")
+        return
 
     vad_filter = not args.no_vad
-    ok_count, err_count = 0, 0
+    ok_count = 0
+    err_count = 0
 
     for audio_path in audio_files:
         rel_path = (
@@ -181,7 +248,8 @@ def main() -> None:
             ok_count += 1
             snr = (
                 f"{result.acoustic_stats.estimated_snr_db:.1f}dB"
-                if result.acoustic_stats and result.acoustic_stats.estimated_snr_db is not None
+                if result.acoustic_stats
+                and result.acoustic_stats.estimated_snr_db is not None
                 else "n/a"
             )
             print(
