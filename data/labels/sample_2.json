@@ -3,6 +3,6 @@
   "audio_file": "sample_2.mp3",
   "language": "hi",
   "noise_level": "clean",
-  "reference_text": "",
+  "reference_text": "पहले हम एक नॉर्मल चैनल ये करेंगे, अस्यूम करेंगे, जहाँ पे एक एडिटिव गॉसियन नॉइज़ जिसे हम जनरली नॉइज़ी चैनल भी बोलते हैं, इसमें जब आपका सिग्नल प्रोपगेट",
   "expected_keywords": []
 }
