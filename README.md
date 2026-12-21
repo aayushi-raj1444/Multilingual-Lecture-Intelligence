@@ -12,14 +12,15 @@
                               v
                     AUDIO PREPROCESSING              [Week 1]
                 - 16 kHz Mono Conversion (FFmpeg)
-                - Normalization & Noise Reduction
+                - Loudness Normalization
+                - Spectral Noise Reduction
                 - Acoustic Analysis (SNR, RMS, Clipping)
                               |
                               v
                     SPEECH RECOGNITION               [Week 1]
                   faster-whisper (CTranslate2)
                 - Built-in Silero VAD (Speech Detection)
-                - File-Level Language Detection (En / Hi / Gu)
+                - File-Level Language Detection
                 - Segment Timestamps
                               |
                               v
@@ -30,12 +31,13 @@
                               v
                      RELIABILITY ENGINE              [Week 3]
                 - Acoustic Health Rules (SNR / Volume)
-                - Model Consistency (no_speech_prob, compression_ratio)
+                - Model Consistency
+                  (no_speech_prob, compression_ratio)
                 - Domain Vocabulary Validation
                               |
                               v
                   INITIAL STRUCTURED JSON            [Week 1+]
-               (Pydantic-Validated: Accepted + Flagged)
+               (Pydantic-Validated Output)
                               |
                 +-------------+-------------+
                 |                           |
@@ -58,12 +60,47 @@
 
 ## Week 1: Core Extraction Engine
 
--  Modular Python repository and locked Pydantic v2 output schema (`src/schema.py`)
-- Starter dataset of **20 labelled audio samples** (10 Clean English, 5 Clean Hindi, 5 Noisy English; raw files kept untouched)
--  Audio preprocessing pipeline (16 kHz mono WAV via FFmpeg, loudness normalization, spectral noise reduction, Silero VAD)
--  `faster-whisper` ASR extractor with automatic file-level language detection (`en` / `hi` / `gu`) outputting structured, schema-validated JSON
--  Automated evaluation harness (`jiwer`) comparing **Baseline (Raw)** vs. **Preprocessed** WER & CER
--  Graceful error handling & `pytest` test suite for corrupted, empty, and unsupported audio files
+- Modular Python repository and Pydantic v2 output schema (`src/schema.py`).
+- Starter dataset of **20 labelled audio samples**:
+  - 10 Clean English
+  - 5 Clean Hindi
+  - 5 Noisy English
+  - Gujarati samples were not included in Week 1.
+- Original recordings in `data/raw/` and `data/noisy/` were kept untouched during preprocessing and testing.
+- Audio preprocessing pipeline using FFmpeg for 16 kHz mono WAV conversion, loudness normalization, spectral noise reduction, and Silero VAD.
+- `faster-whisper` ASR extractor with automatic file-level language detection (`language=None`), producing structured, schema-validated JSON. Week 1 evaluation covered English and Hindi.
+- Automated evaluation harness using `jiwer` to compare **Baseline (Raw)** and **Preprocessed** WER and CER.
+- Graceful error handling and automated `pytest` tests covering corrupted, empty, and unsupported audio files.
+- Command-line pipeline connecting preprocessing, speech recognition, and structured JSON generation.
+
+### Deliberate Implementation Deviations
+
+| Area | Original Plan | Week 1 Implementation |
+|---|---|---|
+| Dataset composition | 5 Clean English, 5 Clean Hindi, 5 Clean Gujarati, 5 Noisy/Difficult | 10 Clean English, 5 Clean Hindi, 5 Noisy English. No Gujarati samples were included. |
+| High-pass filtering | Active 80 Hz high-pass filter before denoising | Disabled for Week 1. `apply_high_pass_filter()` remains defined in `src/audio/preprocess.py`, but its call is commented out in `preprocess_audio()`. |
+
+Automatic file-level language detection is used through `language=None`. Gujarati was not part of the Week 1 dataset or evaluation.
+
+Week 1 preprocessing results therefore reflect 16 kHz mono conversion, loudness normalization, spectral noise reduction, and Silero VAD without high-pass filtering.
+
+### Week 1 Benchmark Results
+
+The evaluation harness compared raw audio against preprocessed audio across the 20-sample dataset.
+
+| Metric | Baseline (Raw) | Preprocessed |
+|---|---:|---:|
+| Average WER | 21.39% | 21.95% |
+| Average CER | 14.33% | 12.41% |
+| Files evaluated | 20 | 20 |
+| Failed / Missing files | 0 | 0 |
+
+**Observations:**
+- WER increased by 0.56 percentage points after preprocessing.
+- CER decreased by 1.92 percentage points.
+- The results show mixed effects: preprocessing improved character-level error but did not improve average word-level error.
+
+These measurements are retained as the Week 1 baseline for further improvement.
 
 ---
 
@@ -72,31 +109,35 @@
 ```text
 nebula/
 ├── data/
-│   ├── raw/                 # Original untouched audio recordings
-│   ├── labels/              # Manually verified ground-truth JSON transcripts
+│   ├── raw/                 # Original clean audio recordings (en/, hi/)
+│   ├── noisy/               # Original noisy English recordings
+│   ├── labels/              # Ground-truth JSON transcripts
 │   └── manifest.csv         # Metadata (language, noise level, duration)
+├── docs/                    # Benchmark reports and documentation
+├── outputs/                 # Evaluation reports and generated outputs
 ├── src/
 │   ├── audio/
 │   │   └── preprocess.py    # FFmpeg conversion, normalization, denoising, acoustic stats
 │   ├── asr/
-│   │   └── transcribe.py    # faster-whisper inference + Silero VAD
+│   │   └── transcribe.py    # faster-whisper inference
 │   ├── eval/
-│   │   └── evaluate.py      # jiwer WER/CER benchmark (Baseline vs. Preprocessed)
-│   └── schema.py            # Pydantic v2 data contracts (LectureOutput, Segment)
+│   │   └── evaluate.py      # jiwer WER/CER benchmark
+│   └── schema.py            # Pydantic v2 data contracts
 ├── tests/
-│   ├── test_preprocess.py   # Edge-case audio & preprocessing tests
-│   └── test_pipeline.py     # Schema validation & end-to-end tests
+│   ├── test_preprocess.py   # Audio preprocessing and edge-case tests
+│   └── test_pipeline.py     # Schema, evaluator, and pipeline tests
 ├── pipeline.py              # Main CLI orchestrator
 ├── requirements.txt
 └── README.md
 ```
+
 ---
 
-## Day 7: Buddy Check & Integration Validation
+## Integration & Validation Results
 
-### Automated Tests
+### Automated Test Suite
 
-Pulled Member B's ASR/evaluation code onto the clean branch `buddy-check/member-b` and ran the complete pytest suite.
+The integrated repository was tested using `pytest`.
 
 ```text
 18 passed, 1 warning
@@ -104,16 +145,21 @@ Pulled Member B's ASR/evaluation code onto the clean branch `buddy-check/member-
 
 - 12 pipeline, schema, and evaluator tests passed.
 - 6 audio preprocessing tests passed.
-- One runtime warning was observed during the pure-silence denoising test; it did not cause test failure.
+- One runtime warning occurred during the pure-silence denoising test. It did not cause a test failure.
+
+The test suite covers schema validation, evaluation behaviour, preprocessing edge cases, and graceful handling of invalid audio inputs.
 
 ### Noisy Audio Integration Test
 
-Created a separate noisy test mixture using:
+A separate noisy test mixture was generated to validate the integrated pipeline.
+
+**Test inputs:**
 - Speech: `lecture_10.wav`
 - Noise: `102.wav` (20-second noise recording, looped to cover the lecture)
 - Noise volume: 20% of the original noise recording.
+- Generated test file: `temp/unseen_test/unseen_noisy_lecture.wav`
 
-The generated test file was saved under `temp/unseen_test/`. Original source files and `data/raw/` were left untouched.
+Original source recordings and `data/raw/` were left untouched.
 
 **Pipeline command:**
 
@@ -125,13 +171,13 @@ python pipeline.py --input "temp\unseen_test\unseen_noisy_lecture.wav" --output-
 
 | Metric | Result |
 |---|---:|
-| Language detected | English |
+| Detected language | English |
 | Language probability | 0.9991 |
 | Speech chunks | 5 |
 | Processed duration | 116.04 seconds |
 | Estimated SNR | 10.64 dB |
 | Clipping ratio | 0.0 |
-| Transcription segments | 18 |
+| Transcript segments | 18 |
 | Successful files | 1 |
 | Failed files | 0 |
 
@@ -139,24 +185,17 @@ Validated JSON output:
 
 `outputs/unseen_test/unseen_noisy_lecture.json`
 
-**Test limitation:** This was a newly generated noisy mixture, not a fully independent unseen recording. The speech source was an existing dataset lecture (`lecture_10.wav`), mixed with a noise recording.
-
-### Day 7 Status
-
-- [x] Pull Member B's ASR/evaluation code on a clean branch.
-- [x] Run the complete pytest suite.
-- [x] Run the integrated pipeline on a newly generated noisy test mixture.
-- [x] Document the Buddy Check results in README.md.
+**Test limitation:** This was a newly generated noisy mixture, not a fully independent unseen recording. The speech source was an existing dataset lecture (`lecture_10.wav`) mixed with a separate noise recording.
 
 ### Independent Unseen Recording Test
 
-To strengthen the Day 7 validation, a second test was performed using independently recorded speech and background noise.
+An additional validation was performed using independently recorded speech and background noise.
 
 **Test data:**
 - Speech: newly recorded 201.35-second English recording.
 - Noise: separately recorded 20-second background noise sample.
 - Mixing: noise added at a target SNR of 10 dB.
-- Ground truth: manually verified transcript (391 words).
+- Ground truth: manually verified transcript containing 391 words.
 - Original dataset and `data/raw/` remained untouched.
 
 **Pipeline commands:**
@@ -193,6 +232,22 @@ Evaluation report:
 
 `temp/unseen_test/independent_wer_cer.csv`
 
-**Observation:** Both recordings were successfully processed and identified as English. The noisy recording showed higher transcription error than the clean recording, while maintaining low measured WER and CER.
+**Observations:**
 
-These results represent one independent recording pair and should not be interpreted as general model accuracy.
+- Both recordings were successfully processed and identified as English.
+- The noisy recording showed higher transcription error than the clean recording.
+- Both recordings maintained low measured WER and CER.
+- These results represent one independent recording pair and should not be interpreted as general model accuracy.
+
+---
+
+## Week 1 Exit Criteria
+
+| Criterion | Status |
+|---|---|
+| CLI command runs audio-to-JSON pipeline | Verified |
+| 20-sample WER/CER evaluation reproducible | Verified |
+| Original `data/raw/` recordings remain untouched | Verified |
+| Corrupted files produce structured error JSON without crashing | Verified through automated tests |
+
+The Week 1 core extraction pipeline and its functional exit criteria have been validated.</
