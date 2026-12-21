@@ -60,7 +60,7 @@
 
 -  Modular Python repository and locked Pydantic v2 output schema (`src/schema.py`)
 - Starter dataset of **20 labelled audio samples** (10 Clean English, 5 Clean Hindi, 5 Noisy English; raw files kept untouched)
--  Audio preprocessing pipeline (16 kHz mono WAV via FFmpeg, loudness normalization, high-pass filter, spectral noise reduction, Silero VAD)
+-  Audio preprocessing pipeline (16 kHz mono WAV via FFmpeg, loudness normalization, spectral noise reduction, Silero VAD)
 -  `faster-whisper` ASR extractor with automatic file-level language detection (`en` / `hi` / `gu`) outputting structured, schema-validated JSON
 -  Automated evaluation harness (`jiwer`) comparing **Baseline (Raw)** vs. **Preprocessed** WER & CER
 -  Graceful error handling & `pytest` test suite for corrupted, empty, and unsupported audio files
