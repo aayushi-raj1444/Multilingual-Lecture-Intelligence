@@ -59,7 +59,7 @@
 ## Week 1: Core Extraction Engine
 
 -  Modular Python repository and locked Pydantic v2 output schema (`src/schema.py`)
--  Starter dataset of **20 manually labelled single-language audio samples** (5 Clean English, 5 Clean Hindi, 5 Clean Gujarati, 5 Noisy/Difficult; raw files kept untouched)
+- Starter dataset of **20 labelled audio samples** (10 Clean English, 5 Clean Hindi, 5 Noisy English; raw files kept untouched)
 -  Audio preprocessing pipeline (16 kHz mono WAV via FFmpeg, loudness normalization, high-pass filter, spectral noise reduction, Silero VAD)
 -  `faster-whisper` ASR extractor with automatic file-level language detection (`en` / `hi` / `gu`) outputting structured, schema-validated JSON
 -  Automated evaluation harness (`jiwer`) comparing **Baseline (Raw)** vs. **Preprocessed** WER & CER
@@ -90,3 +90,60 @@ nebula/
 ├── requirements.txt
 └── README.md
 ```
+---
+
+## Day 7: Buddy Check & Integration Validation
+
+### Automated Tests
+
+Pulled Member B's ASR/evaluation code onto the clean branch `buddy-check/member-b` and ran the complete pytest suite.
+
+```text
+18 passed, 1 warning
+```
+
+- 12 pipeline, schema, and evaluator tests passed.
+- 6 audio preprocessing tests passed.
+- One runtime warning was observed during the pure-silence denoising test; it did not cause test failure.
+
+### Noisy Audio Integration Test
+
+Created a separate noisy test mixture using:
+- Speech: `lecture_10.wav`
+- Noise: `102.wav` (20-second noise recording, looped to cover the lecture)
+- Noise volume: 20% of the original noise recording.
+
+The generated test file was saved under `temp/unseen_test/`. Original source files and `data/raw/` were left untouched.
+
+**Pipeline command:**
+
+```powershell
+python pipeline.py --input "temp\unseen_test\unseen_noisy_lecture.wav" --output-dir "outputs\unseen_test"
+```
+
+**Results:**
+
+| Metric | Result |
+|---|---:|
+| Language detected | English |
+| Language probability | 0.9991 |
+| Speech chunks | 5 |
+| Processed duration | 116.04 seconds |
+| Estimated SNR | 10.64 dB |
+| Clipping ratio | 0.0 |
+| Transcription segments | 18 |
+| Successful files | 1 |
+| Failed files | 0 |
+
+Validated JSON output:
+
+`outputs/unseen_test/unseen_noisy_lecture.json`
+
+**Test limitation:** This was a newly generated noisy mixture, not a fully independent unseen recording. The speech source was an existing dataset lecture (`lecture_10.wav`), mixed with a noise recording.
+
+### Day 7 Status
+
+- [x] Pull Member B's ASR/evaluation code on a clean branch.
+- [x] Run the complete pytest suite.
+- [x] Run the integrated pipeline on a newly generated noisy test mixture.
+- [x] Document the Buddy Check results in README.md.
