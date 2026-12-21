@@ -147,3 +147,52 @@ Validated JSON output:
 - [x] Run the complete pytest suite.
 - [x] Run the integrated pipeline on a newly generated noisy test mixture.
 - [x] Document the Buddy Check results in README.md.
+
+### Independent Unseen Recording Test
+
+To strengthen the Day 7 validation, a second test was performed using independently recorded speech and background noise.
+
+**Test data:**
+- Speech: newly recorded 201.35-second English recording.
+- Noise: separately recorded 20-second background noise sample.
+- Mixing: noise added at a target SNR of 10 dB.
+- Ground truth: manually verified transcript (391 words).
+- Original dataset and `data/raw/` remained untouched.
+
+**Pipeline commands:**
+
+```powershell
+python pipeline.py --input "temp\unseen_test\unseen_clean.wav" --output-dir "outputs\unseen_independent_clean"
+
+python pipeline.py --input "temp\unseen_test\unseen_noisy.wav" --output-dir "outputs\unseen_independent_noisy"
+```
+
+**Pipeline results:**
+
+| Metric | Clean | Noisy |
+|---|---:|---:|
+| Input duration | 201.35 s | 201.35 s |
+| Speech chunks | 18 | 17 |
+| Detected language | English | English |
+| Language probability | 0.9993 | 0.9987 |
+| Estimated post-processing SNR | 12.53 dB | 10.57 dB |
+| RMS volume | 0.07999 | 0.07895 |
+| Clipping ratio | 0.0 | 0.0 |
+| Transcript segments | 30 | 48 |
+| Pipeline status | Success | Success |
+
+**WER/CER evaluation against the manually verified reference:**
+
+| Metric | Clean | Noisy |
+|---|---:|---:|
+| WER | 0.25% | 2.02% |
+| CER | 0.04% | 0.52% |
+| Evaluation status | OK | OK |
+
+Evaluation report:
+
+`temp/unseen_test/independent_wer_cer.csv`
+
+**Observation:** Both recordings were successfully processed and identified as English. The noisy recording showed higher transcription error than the clean recording, while maintaining low measured WER and CER.
+
+These results represent one independent recording pair and should not be interpreted as general model accuracy.
