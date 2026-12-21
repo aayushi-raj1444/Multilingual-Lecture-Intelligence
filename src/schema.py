@@ -23,12 +23,21 @@ class Segment(BaseModel):
     # Reliability fields (defaults for Week 1; populated in Week 3)
     status: Literal["pending", "accepted", "needs_review"] = "pending"
     flag_reason: Optional[str] = None
+    # Week 2 per-segment acoustic & language fields (all optional)
+    acoustic_stats: Optional[AcousticStats] = None
+    audio_slice_path: Optional[str] = None
+    zcr: Optional[float] = None
+    speech_rate_wps: Optional[float] = None
+    language: Optional[str] = None
+    is_code_switched: Optional[bool] = None
 
 
 class ExtractedInformation(BaseModel):
     """Populated in Week 2 by the technical extraction module."""
     topic: Optional[str] = None
     keywords: List[str] = Field(default_factory=list)
+    glossary_matches: List[str] = Field(default_factory=list)
+    suspected_term_errors: List[dict] = Field(default_factory=list)
 
 class ModelMetadata(BaseModel):
     """Whisper inference settings and clip metadata for reproducibility."""
