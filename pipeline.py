@@ -128,10 +128,13 @@ def process_file(
             audio_array=audio_array,
             lecture_id=lecture_id,
         )
-
         if result.status == "success" and audio_array is not None:
             for index, segment in enumerate(result.segments, start=1):
+                if segment.end <= segment.start:
+                    continue
                 features = extract_segment_features(
+
+
                     audio=audio_array,
                     start=segment.start,
                     end=segment.end,
@@ -142,6 +145,7 @@ def process_file(
                 segment.acoustic_stats = features["acoustic_stats"]
                 segment.zcr = features["zcr"]
                 segment.speech_rate_wps = features["speech_rate_wps"]
+
 
                 try:
                     segment.audio_slice_path = save_audio_slice(
