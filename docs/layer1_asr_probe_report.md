@@ -30,3 +30,10 @@
 1. **Do NOT enable `initial_prompt` or `hotwords` by default** — prompting destabilized both `small` and `medium` on quantized CPU decoding.
 2. Keep `task="transcribe"` explicit, add optional `--language`, `--model` (defaulting to `small` for fast English CPU runs and Week 1 reproducibility, with `medium` as the Hindi/accuracy preset), and `--no-condition-prev` in `src/asr/transcribe.py`.
 3. Hand remaining phonetic typos and severe edge failures to Layer 2 (phonetic skeleton + RapidFuzz) and Layer 3 (Reliability Engine).
+
+## 5. CLI Verification (`outputs/medium/hi`) & Layer 3 Calibration Notes
+Running `python -m src.asr.transcribe --input data/raw/hi --output-dir outputs/medium/hi --model medium --language hi --no-condition-prev` produced `status=success` on all 5 clips (`hi`, `p=1.0`), averaging **61.31% WER / 36.13% CER** (`sample_1`: 45.16%, `sample_2`: 103.57%, `sample_3`: 51.72%, `sample_4`: 70.59%, `sample_5`: 35.48%).
+
+- **Why `sample_2` jumped from 60.71% (probe) to 103.57% (CLI):** Minor FFmpeg decoding differences (`f32le` in probe vs. `s16le / 32768.0` in `transcribe.py`) likely nudged the borderline clip into decoding 6 extra trailing tokens past `प्रोपगेट` (`परेगे पर लिए पाइगा रहे है।`, 33 hyp vs. 28 ref words) plus Devanagari matra/vowel drift (`एक`/`इक`, `गौषियन`/`गौषिन`, `बोलते`/`भोलते`). Keeping this honest CLI number proves single-pass Hindi ASR still needs Layer 3 review.
+- **Window-level `avg_logprob` signal:** `sample_2` dropped to `-0.5567` vs. `-0.2419` to `-0.3211` on the other four clips (better than Day 4 `small`, yet below a `-1.0` cutoff). Note for Week 4 calibration on 30+ clips.
+- **UTF-8 Devanagari `compression_ratio` catch:** Normal Devanagari clips scored `2.16–2.23` vs. `1.47` on Latin-heavy `sample_4` (no repetition loops present). Use `max_compression_ratio >= 2.4` for Hindi in Layer 3 instead of `1.9` to avoid false alarms.

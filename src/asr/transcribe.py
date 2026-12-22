@@ -1,4 +1,5 @@
 import argparse
+import inspect
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -46,6 +47,38 @@ def load_audio_ffmpeg(audio_path: Path, sample_rate: int = SAMPLE_RATE) -> np.nd
     return audio
 
 
+def _build_transcribe_kwargs(
+    model: WhisperModel,
+    language: Optional[str],
+    beam_size: int,
+    vad_filter: bool,
+    condition_on_previous_text: bool,
+) -> dict:
+    """Build model.transcribe() kwargs safely for both WhisperModel and test fakes."""
+    kwargs = {
+        "language": language,  # None -> auto-detect file-level language (en / hi / gu)
+        "beam_size": beam_size,
+        "vad_filter": vad_filter,
+    }
+    try:
+        params = inspect.signature(model.transcribe).parameters
+        accepts_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        supports_task = accepts_var_kw or "task" in params
+        supports_cond = accepts_var_kw or "condition_on_previous_text" in params
+    except (TypeError, ValueError):
+        is_real = isinstance(model, WhisperModel)
+        supports_task = is_real
+        supports_cond = is_real
+
+    if supports_task:
+        kwargs["task"] = "transcribe"
+    if supports_cond:
+        kwargs["condition_on_previous_text"] = condition_on_previous_text
+    return kwargs
+
+
 def transcribe_audio(
     audio_path: Path,
     model: WhisperModel,
@@ -57,8 +90,10 @@ def transcribe_audio(
     preprocessed: bool = False,
     audio_array: Optional[np.ndarray] = None,
     lecture_id: Optional[str] = None,
+    language: Optional[str] = None,
+    condition_on_previous_text: bool = True,
 ) -> LectureOutput:
-    """Transcribe one clip with language=None and return validated LectureOutput."""
+    """Transcribe one clip (auto-detect when language=None) and return LectureOutput."""
     resolved_id = lecture_id or audio_path.stem
 
     try:
@@ -70,12 +105,14 @@ def transcribe_audio(
         if waveform.size == 0:
             raise ValueError(f"Audio waveform is empty: {audio_path.name}")
 
-        raw_segments, info = model.transcribe(
-            waveform,
-            language=None,  # Auto-detect file-level language (en / hi / gu)
+        transcribe_kwargs = _build_transcribe_kwargs(
+            model=model,
+            language=language or None,
             beam_size=beam_size,
             vad_filter=vad_filter,
+            condition_on_previous_text=condition_on_previous_text,
         )
+        raw_segments, info = model.transcribe(waveform, **transcribe_kwargs)
 
         # Decoding runs lazily while iterating over raw_segments
         segments = [
@@ -165,6 +202,16 @@ def main() -> None:
     )
     parser.add_argument("--beam-size", type=int, default=5, help="Beam width.")
     parser.add_argument(
+        "--language",
+        default=None,
+        help="Optional ISO language code (e.g., hi, en, gu). Omit for auto-detect.",
+    )
+    parser.add_argument(
+        "--no-condition-prev",
+        action="store_true",
+        help="Disable condition_on_previous_text to help reduce repetition loops.",
+    )
+    parser.add_argument(
         "--no-vad",
         action="store_true",
         help="Disable built-in Silero VAD filtering.",
@@ -185,6 +232,7 @@ def main() -> None:
     model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
 
     vad_filter = not args.no_vad
+    condition_on_previous_text = not args.no_condition_prev
     for audio_path in audio_files:
         rel_path = (
             audio_path.relative_to(args.input)
@@ -205,6 +253,8 @@ def main() -> None:
             vad_filter=vad_filter,
             preprocessed=args.preprocessed,
             lecture_id=lecture_id,
+            language=args.language,
+            condition_on_previous_text=condition_on_previous_text,
         )
         save_output(result, out_path)
 
