@@ -1,3 +1,4 @@
+
 import argparse
 import tempfile
 from pathlib import Path
@@ -13,6 +14,7 @@ from src.asr.transcribe import (
     save_output,
     transcribe_audio,
 )
+from src.audio.features import extract_segment_features
 from src.schema import AcousticStats, LectureOutput
 
 
@@ -110,6 +112,8 @@ def process_file(
         if use_preprocess:
             with tempfile.TemporaryDirectory(prefix="nebula_prep_") as tmp:
                 audio_array, acoustic_stats = run_preprocess(audio_path, Path(tmp))
+        else:
+            audio_array = load_audio_ffmpeg(audio_path)
 
         result = transcribe_audio(
             audio_path=audio_path,
@@ -123,7 +127,19 @@ def process_file(
             audio_array=audio_array,
             lecture_id=lecture_id,
         )
+        if result.status == "success" and audio_array is not None:
+            for segment in result.segments:
+                features = extract_segment_features(
+                    audio=audio_array,
+                    start=segment.start,
+                    end=segment.end,
+                    text=segment.text,
+                    sample_rate=16000,
+                )
 
+                segment.acoustic_stats = features["acoustic_stats"]
+                segment.zcr = features["zcr"]
+                segment.speech_rate_wps = features["speech_rate_wps"]
         if acoustic_stats is not None and result.status == "success":
             result.acoustic_stats = acoustic_stats
 
