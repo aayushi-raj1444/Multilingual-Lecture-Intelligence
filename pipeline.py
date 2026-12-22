@@ -15,6 +15,7 @@ from src.asr.transcribe import (
     transcribe_audio,
 )
 from src.audio.features import extract_segment_features
+from src.audio.slicer import save_audio_slice
 from src.schema import AcousticStats, LectureOutput
 
 
@@ -127,8 +128,9 @@ def process_file(
             audio_array=audio_array,
             lecture_id=lecture_id,
         )
+
         if result.status == "success" and audio_array is not None:
-            for segment in result.segments:
+            for index, segment in enumerate(result.segments, start=1):
                 features = extract_segment_features(
                     audio=audio_array,
                     start=segment.start,
@@ -140,6 +142,19 @@ def process_file(
                 segment.acoustic_stats = features["acoustic_stats"]
                 segment.zcr = features["zcr"]
                 segment.speech_rate_wps = features["speech_rate_wps"]
+
+                try:
+                    segment.audio_slice_path = save_audio_slice(
+                        audio=audio_array,
+                        start=segment.start,
+                        end=segment.end,
+                        output_dir=Path("temp") / "audio_slices" / lecture_id,
+                        segment_index=index,
+                        sample_rate=16000,
+                    )
+                except ValueError:
+                    segment.audio_slice_path = None
+
         if acoustic_stats is not None and result.status == "success":
             result.acoustic_stats = acoustic_stats
 
