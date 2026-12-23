@@ -4,5 +4,19 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "So this is truly fundamental to anything that you want to do in medical imaging processing systems. So please take care. The next couple of videos will be very important. And you will hear this over and over again in your studies. There will be several people trying to explain this to you. And I hope this rather superficial way is a good start before you dig into all of the math in order to follow the systems theory. By the way, also the complex AI systems and so on, they also obey systems theory. So it's not like that you can trash it if you use deep learning or artificial intelligence and so on. All the systems that are built on such techniques, they also have to obey systems theory. Well, I hope you liked this short video and an introduction into systems theory, signals and system. It's very short. It's quite superficial. You've seen a little bit of the math. We introduced two very important concepts, no three very important concepts that is linearity, shift in variance and causality. And these three things will be important throughout the entire class. So please memorize them. You will see that now in the next couple of videos when we talk about essentially 1D systems for the next three videos. Then we'll go to 2D and you will see still systems theory applies. Now in the next video, we want to talk about another very important concept. And this is gonna be Fourier series and Fourier transforms. So there we want to think about possible basis for function spaces and you will see that can be determined with the Fourier series. So I hope you enjoyed this little video and I'm very much looking forward to seeing you in the next one. Bye bye.",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "medical imaging",
+  "systems theory",
+  "AI systems",
+  "deep learning",
+  "artificial intelligence",
+  "signals and systems",
+  "linearity",
+  "shift invariance",
+  "causality",
+  "1D systems",
+  "2D systems",
+  "Fourier series",
+  "Fourier transforms",
+  "function spaces"
+]}

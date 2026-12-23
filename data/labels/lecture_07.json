@@ -4,5 +4,18 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "of function value of minus one. So whatever I'm doing to this kind of function, I will be clamping to minus one or to one. So this is not a linear function, because if I have a superposition before applying the sign, the result will be different than applying the same superposition or weighted sum after the sign. So this is going to be different linearity does not apply. How about shift invariance? If I shift the sign, well, the function is shifted. So shift invariance actually holds. So our function will be shift invariant. Also causality, I don't have to access the future here. So also causality with hold. Let's look again into the example. And I brought again our sync function. Now you can see that we have two different outputs. So the output, our g of t is dashed while we have in gray the input function. And you can see here that exactly this clamping effect is taking place. So the values that are above one, they get essentially transformed and they are mapped into a different space so that we essentially get rid of the central lobe here by applying the additional sign. Now how about the shift invariance? Let's shift the input. And if you see I'm shifting the input, I can shift it a bit around. And it doesn't change anything because it's shift invariant. So we don't have a problem here. And it's also causal because we don't have to access the future. Well, let's go to the third example. Now the third example is just multiplying with three and then you have a shift of plus two. So this is actually linear because we just have additions and multiplications, not a big thing. So our superposition or weighted sum would not be changed. That's good. Then this is also shift invariant because I can shift before and after it doesn't change anything. But it's not causal. I add two in the index which essentially means that I have to shift the function into the future. So this is a non-causal example and you will see that here on the next slide. You see that our lobe of central lobe of the sink is moved to the left. So if you compute",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "linearity",
+  "superposition",
+  "weighted sum",
+  "shift invariance",
+  "shift invariant",
+  "causality",
+  "causal",
+  "non-causal",
+  "sinc function",
+  "sign function",
+  "clamping",
+  "input function",
+  "output"
+]}

@@ -4,5 +4,15 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "more functions that are processed with the system.So it's not just a single signal,but you can also have many, many, many signals that are processed by the system.Now, a couple of important properties are re-listing here.In particular, linearity is an important one.Linearity essentially tells us that if a weighted sum of input signals is processed by the system,it's again a weighted sum of output signals.So that's linearity, and we'll see linearity is a very important property, and it will help us if we are able to determine whether the system is linear because then we can also work with certain mathematics that allow us to describe the system more easily.Also a very important characteristic if a system is shift invariant.Now, this means that if you have a shift invariant system,you can shift with some variable t0,and we subtract it t0 in order to shift the signal,the input signal, and if it is shift invariant,then this is nothing else than shifting also the output signal.So shift invariant means that a system processes independent of the shifting of the signal.So if a shift the signal process and get the output,it is identical to processing and then shifting.So this is shift invariant, and we'll see that linearity and shift invariant are very important properties that allow us to describe systems very elegantly if the two properties are fulfilled.We will see that in a couple of minutes,actually in one of the next videos.Another important property is causality.And here causality is a very easy concept.Causality here in this context just means that you don't have to look into the future.So if you have some input signal,then the system can process the input signal and it will be able to determine the output without having to access future information.",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "signal",
+  "system",
+  "linearity",
+  "weighted sum",
+  "input signal",
+  "output signal",
+  "linear",
+  "shift invariant",
+  "shift invariant system",
+  "causality"
+]}
