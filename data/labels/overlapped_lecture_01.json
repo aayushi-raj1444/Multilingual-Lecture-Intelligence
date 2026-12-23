@@ -4,5 +4,20 @@
   "language": "en",
   "noise_level": "noisy",
   "reference_text": "Welcome everybody to a new episode of Medical Engineering and today we want to continue talking about our lecture and in particular, we want to start introducing systems theory.So I know this will be a bit mathy, but I try to put in a lot of examples such that you can follow this more easily.So this will be a couple of lecture videos where we actually do have math in there,but I try to make it as easily digestible as possible.So looking forward into exploring with you some systems theory. So our topic today is system theory, and we want to start with a short recap why we actually need systems theory and what kind of images we're dealing with, what kind of data we're dealing with in medical imaging and why systems theory might be useful to understand the general basics of our systems.So you remember that we had the different imaging modalities and those modalities had very different appearance, they had very different contrasts.And we've seen the examples from CT to x-ray to angiography, MR, SPECT and also ultrasound.So we've seen we have many, many different modalities and all of those modalities have very different properties.In particular, they're very different in terms of the sensitivity.So the amount of molecules or the amount of different material that you can visualize in terms of contrast, we've seen that MRI and CT, they need kind of lots of material in order to generate contrast, but they also have a very fine resolution.On the other hand, the nuclear imaging.",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "Medical Engineering",
+  "systems theory",
+  "medical imaging",
+  "imaging modalities",
+  "contrast",
+  "CT",
+  "x-ray",
+  "angiography",
+  "MR",
+  "SPECT",
+  "ultrasound",
+  "sensitivity",
+  "MRI",
+  "resolution",
+  "nuclear imaging"
+]}

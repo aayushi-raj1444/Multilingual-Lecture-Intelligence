@@ -4,5 +4,13 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "So in this case, the systems are causal.So we don't have to look into the future, so we will simply be able to process the output and generate the output without having dependencies on observations that we didn't do so far.So you can imagine that this is a very important factor if you think about latency and dependency of systems on future observations.If you would have to look ahead, then this can cause a significant delay in the output of the processing system.If you have image processing, then generally causality is not such a big issue because you typically have access to the whole image domain and then it's only a 2D shift and we can do that in arbitrary direction.So there causality is not such a big deal.it would be if you have moving images like videos, then causality is again a huge issue.So you don't want to be dependent on future time points.This was kind of abstract.So let's look at some examples and I have here a couple of examples.The first one is very easy.So the output of the system GT is simply the input of the system.Then a second one is that we have the sign of the input function.The third one is that we shift by two and then multiply with three.So that's also a rather easy system.The fourth system is that we essentially duplicate the function.So we have the original function minus two times the function shifted by one.And the last one is we are multiplying with an exponential function that is dependent on t.So let's look at those examples and see if we can apply here.",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "causal",
+  "latency",
+  "image processing",
+  "causality",
+  "2D shift",
+  "input",
+  "output",
+  "exponential function"
+]}

@@ -1,4 +1,3 @@
-
 import argparse
 import tempfile
 from pathlib import Path
@@ -16,7 +15,9 @@ from src.asr.transcribe import (
 )
 from src.audio.features import extract_segment_features
 from src.audio.slicer import save_audio_slice
-from src.schema import AcousticStats, LectureOutput
+from src.nlp.extract import extract_lecture_info, load_glossary
+from src.nlp.language import detect_segment_language
+from src.schema import AcousticStats, ExtractedInformation, LectureOutput
 
 
 def make_error_output(
@@ -102,8 +103,10 @@ def process_file(
     compute_type: str = "int8",
     beam_size: int = 5,
     vad_filter: bool = True,
+    use_nlp: bool = True,
+    glossary: Optional[dict] = None,
 ) -> LectureOutput:
-    """Run one file through validation -> optional preprocess -> ASR -> JSON without crashing."""
+    """Run one file through validation -> optional preprocess -> ASR -> optional NLP -> JSON without crashing."""
     try:
         validate_audio_input(audio_path)
 
@@ -128,13 +131,12 @@ def process_file(
             audio_array=audio_array,
             lecture_id=lecture_id,
         )
+
         if result.status == "success" and audio_array is not None:
             for index, segment in enumerate(result.segments, start=1):
                 if segment.end <= segment.start:
                     continue
                 features = extract_segment_features(
-
-
                     audio=audio_array,
                     start=segment.start,
                     end=segment.end,
@@ -145,7 +147,6 @@ def process_file(
                 segment.acoustic_stats = features["acoustic_stats"]
                 segment.zcr = features["zcr"]
                 segment.speech_rate_wps = features["speech_rate_wps"]
-
 
                 try:
                     segment.audio_slice_path = save_audio_slice(
@@ -158,6 +159,25 @@ def process_file(
                     )
                 except ValueError:
                     segment.audio_slice_path = None
+
+        if use_nlp and result.status == "success" and result.segments:
+            for seg in result.segments:
+                lang_info = detect_segment_language(
+                    seg.text,
+                    file_language=result.detected_language,
+                )
+                seg.language = lang_info["language"]
+                seg.is_code_switched = bool(lang_info["is_code_switched"])
+
+            seg_texts = [s.text for s in result.segments if s.text.strip()]
+            full_text = " ".join(seg_texts)
+            active_glossary = glossary if glossary is not None else load_glossary()
+            info = extract_lecture_info(
+                full_text=full_text,
+                segments=seg_texts,
+                glossary=active_glossary,
+            )
+            result.extracted_information = ExtractedInformation(**info)
 
         if acoustic_stats is not None and result.status == "success":
             result.acoustic_stats = acoustic_stats
@@ -176,7 +196,7 @@ def process_file(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="NEBULA Week 1 CLI pipeline (Raw -> Optional Preprocess -> ASR -> JSON)."
+        description="NEBULA Week 2 CLI pipeline (Raw -> Optional Preprocess -> ASR -> Optional NLP -> JSON)."
     )
     parser.add_argument(
         "--input",
@@ -195,6 +215,11 @@ def main() -> None:
         action="store_true",
         help="Skip audio preprocessing (raw baseline A/B mode).",
     )
+    parser.add_argument(
+        "--no-nlp",
+        action="store_true",
+        help="Skip NLP keyword extraction, glossary matching, and segment language tagging.",
+    )
     parser.add_argument("--model", default="small", help="Whisper model size.")
     parser.add_argument("--device", default="cpu", help="cpu or cuda.")
     parser.add_argument(
@@ -211,6 +236,7 @@ def main() -> None:
     args = parser.parse_args()
 
     use_preprocess = not args.no_preprocess
+    use_nlp = not args.no_nlp
     audio_files = collect_audio_files(args.input)
     if not audio_files:
         fallback = make_error_output(
@@ -225,8 +251,9 @@ def main() -> None:
         return
 
     mode = "PREPROCESSED" if use_preprocess else "RAW (no-preprocess)"
+    nlp_mode = "ON" if use_nlp else "OFF (--no-nlp)"
     print(
-        f"Mode: {mode} | Loading faster-whisper '{args.model}' "
+        f"Mode: {mode} | NLP: {nlp_mode} | Loading faster-whisper '{args.model}' "
         f"({args.device}, {args.compute_type})..."
     )
 
@@ -252,6 +279,7 @@ def main() -> None:
             print(f"  [ERROR] {err_result.error} -> {out_path}")
         return
 
+    glossary = load_glossary() if use_nlp else None
     vad_filter = not args.no_vad
     ok_count = 0
     err_count = 0
@@ -277,6 +305,8 @@ def main() -> None:
             compute_type=args.compute_type,
             beam_size=args.beam_size,
             vad_filter=vad_filter,
+            use_nlp=use_nlp,
+            glossary=glossary,
         )
 
         if result.status == "success":

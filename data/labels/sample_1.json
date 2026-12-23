@@ -4,5 +4,10 @@
   "language": "hi",
   "noise_level": "clean",
   "reference_text": "करता है,एक ट्रांसमीटर से रिसीवर पर उसमें क्या-क्या,क्या-क्या इम्पैक्ट होता है,जैसे आप फ़ेडिंग की बात करें,इंटरफ़ेरेंस की बात करें,उसके बारें मैं औरतिदिक जान्करी दूंगा.",
-  "expected_keywords": []
+  "expected_keywords": [
+    "interference",
+    "transmitter",
+    "receiver",
+    "fading"
+  ]
 }

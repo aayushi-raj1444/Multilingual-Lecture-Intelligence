@@ -64,7 +64,16 @@
     "windowing",
     "spectral leakage",
     "signal-to-noise ratio",
-    "SNR"
+    "SNR",
+    "weighted sum",
+    "shift variant",
+    "2D shift",
+    "clamping",
+    "input signal",
+    "coarse resolution",
+    "trade-offs",
+    "information processing systems",
+    "operator H"
   ],
   "electronics": [
     "MOSFET",
@@ -172,27 +181,102 @@
     "x-ray",
     "angiography",
     "nuclear imaging",
-    "tracer"
+    "tracer",
+    "attenuation coefficients",
+    "computed tomography",
+    "proton density",
+    "RF coils",
+    "imaging modalities",
+    "medical engineering"
   ],
   "devanagari_aliases": {
-    "transmitter": ["ट्रांसमीटर"],
-    "receiver": ["रिसीवर"],
-    "modulation": ["मॉड्यूलेशन", "मॉडुलन"],
-    "demodulation": ["डिमॉड्यूलेशन"],
-    "interference": ["इंटरफेरेंस", "इंटरफ़ेरेंस"],
-    "fading": ["फेडिंग", "फ़ेडिंग"],
-    "wireless": ["वायरलेस"],
-    "channel": ["चैनल"],
-    "bandwidth": ["बैंडविड्थ"],
-    "amplitude": ["एम्पलीट्यूड", "ऐम्पलीट्यूड"],
-    "phase shift keying": ["फेज शिफ्ट कीइंग", "फ़ेज़ शिफ़्ट कीइंग"],
-    "additive Gaussian noise": ["एडिटिव गॉसियन नॉइज़", "एडिटिव गॉसियन नॉइज"],
-    "Gaussian": ["गॉसियन"],
-    "bit rate": ["बिट रेट"],
-    "symbol rate": ["सिंबल रेट"],
-    "degradation": ["डिग्रेडेशन"],
-    "Fourier transform": ["फूरियर ट्रांसफॉर्म", "फ़ूरियर ट्रांसफ़ॉर्म"],
-    "amplifier": ["एम्पलीफायर", "एम्प्लीफायर"],
-    "voltage": ["वोल्टेज"]
-  }
+    "transmitter": [
+      "ट्रांसमीटर"
+    ],
+    "receiver": [
+      "रिसीवर"
+    ],
+    "modulation": [
+      "मॉड्यूलेशन",
+      "मॉडुलन"
+    ],
+    "demodulation": [
+      "डिमॉड्यूलेशन"
+    ],
+    "interference": [
+      "इंटरफेरेंस",
+      "इंटरफ़ेरेंस"
+    ],
+    "fading": [
+      "फेडिंग",
+      "फ़ेडिंग"
+    ],
+    "wireless": [
+      "वायरलेस"
+    ],
+    "channel": [
+      "चैनल"
+    ],
+    "bandwidth": [
+      "बैंडविड्थ"
+    ],
+    "amplitude": [
+      "एम्पलीट्यूड",
+      "ऐम्पलीट्यूड"
+    ],
+    "phase shift keying": [
+      "फेज शिफ्ट कीइंग",
+      "फ़ेज़ शिफ़्ट कीइंग"
+    ],
+    "additive Gaussian noise": [
+      "एडिटिव गॉसियन नॉइज़",
+      "एडिटिव गॉसियन नॉइज"
+    ],
+    "Gaussian": [
+      "गॉसियन"
+    ],
+    "bit rate": [
+      "बिट रेट"
+    ],
+    "symbol rate": [
+      "सिंबल रेट"
+    ],
+    "degradation": [
+      "डिग्रेडेशन"
+    ],
+    "Fourier transform": [
+      "फूरियर ट्रांसफॉर्म",
+      "फ़ूरियर ट्रांसफ़ॉर्म"
+    ],
+    "amplifier": [
+      "एम्पलीफायर",
+      "एम्प्लीफायर"
+    ],
+    "voltage": [
+      "वोल्टेज"
+    ],
+    "modulation scheme": [
+      "मॉड्यूलेशन स्कीम"
+    ],
+    "wireless channel": [
+      "वायरलेस चैनल"
+    ],
+    "noisy channel": [
+      "नॉइज़ी चैनल",
+      "नॉर्मल चैनल"
+    ],
+    "signal propagation": [
+      "सिग्नल प्रोपगेट"
+    ],
+    "additive white Gaussian noise": [
+      "एडिटिव व्हाइट गॉसियन नॉइज़",
+      "एडिटिव गॉसियन नॉइज़"
+    ]
+  },
+  "ai_and_ml": [
+    "AI",
+    "artificial intelligence",
+    "deep learning",
+    "AI systems"
+  ]
 }
