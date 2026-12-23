@@ -254,6 +254,23 @@
     ],
     "voltage": [
       "वोल्टेज"
+    ],
+    "modulation scheme": [
+      "मॉड्यूलेशन स्कीम"
+    ],
+    "wireless channel": [
+      "वायरलेस चैनल"
+    ],
+    "noisy channel": [
+      "नॉइज़ी चैनल",
+      "नॉर्मल चैनल"
+    ],
+    "signal propagation": [
+      "सिग्नल प्रोपगेट"
+    ],
+    "additive white Gaussian noise": [
+      "एडिटिव व्हाइट गॉसियन नॉइज़",
+      "एडिटिव गॉसियन नॉइज़"
     ]
   },
   "ai_and_ml": [
