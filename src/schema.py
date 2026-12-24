@@ -28,6 +28,10 @@ class Segment(BaseModel):
     # Reliability fields (defaults for Week 1; populated in Week 3)
     status: Literal["pending", "accepted", "needs_review"] = "pending"
     flag_reason: Optional[str] = None
+    text: Optional[str] = Field(default=None, description="Transcribed text, or null if unreadable/silent")
+    null_reason: Optional[str] = None
+    confidence_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    confidence_breakdown: Optional[dict] = None
     # Week 2 per-segment acoustic & language fields (all optional)
     acoustic_stats: Optional[AcousticStats] = None
     audio_slice_path: Optional[str] = None
@@ -35,6 +39,8 @@ class Segment(BaseModel):
     speech_rate_wps: Optional[float] = None
     language: Optional[str] = None
     is_code_switched: Optional[bool] = None
+    text: Optional[str] = Field(default=None, description="Transcribed text, or null if unreadable/silent")
+
 
 
 class ExtractedInformation(BaseModel):

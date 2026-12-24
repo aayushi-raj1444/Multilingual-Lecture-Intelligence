@@ -6,6 +6,12 @@ from src.reliability.check import (
     evaluate_segment,
     run_two_pass_check,
 )
+from src.reliability.confidence import (
+    WEIGHTS,
+    compute_segment_confidence,
+    enforce_null_if_unreadable,
+)
+from src.schema import Segment
 
 
 def test_clean_english_segment_accepted():
@@ -157,3 +163,86 @@ def test_evaluate_against_csv_metrics(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert "TP=1 | FP=1 | FN=1 | TN=1" in out
     assert "Precision=0.50 | Recall=0.50 | F1=0.50" in out
+
+
+def test_confidence_formula_bounds_and_breakdown():
+    res = compute_segment_confidence(
+        avg_logprob=-0.25,
+        no_speech_prob=0.05,
+        acoustic_stats={"estimated_snr_db": 18.0, "rms_volume": 0.06, "clipping_ratio": 0.0},
+        matched_terms=2,
+        suspected_errors=0,
+        pass_agreement=0.92,
+    )
+    assert 0.0 <= res["confidence_score"] <= 1.0
+    assert res["confidence_band"] == "high"
+    assert set(res["components"].keys()) == set(WEIGHTS.keys())
+    assert abs(sum(WEIGHTS.values()) - 1.0) < 1e-6
+
+
+def test_null_enforced_on_empty_silent_and_unreadable_segments():
+    empty = enforce_null_if_unreadable(text="   ")
+    assert empty["text"] is None
+    assert empty["null_reason"] == "empty_transcript"
+
+    silent = enforce_null_if_unreadable(text="hallucinated words", rms_volume=0.0002)
+    assert silent["text"] is None
+    assert "silent_segment" in silent["null_reason"]
+
+    no_speech = enforce_null_if_unreadable(text="Thank you.", no_speech_prob=0.95)
+    assert no_speech["text"] is None
+    assert "high_no_speech_prob" in no_speech["null_reason"]
+
+    garbled = enforce_null_if_unreadable(text="asdf??", avg_logprob=-2.4)
+    assert garbled["text"] is None
+    assert "unreadable_asr_output" in garbled["null_reason"]
+
+    clean = enforce_null_if_unreadable(
+        text="Fourier transform maps time to frequency.",
+        no_speech_prob=0.05,
+        avg_logprob=-0.2,
+        rms_volume=0.05,
+    )
+    assert clean["text"] == "Fourier transform maps time to frequency."
+    assert clean["null_reason"] is None
+
+
+def test_high_confidence_wrong_output_still_fails_validation():
+    seg = {
+        "start": 0.0,
+        "end": 4.0,
+        "text": "We analyze the signal in the frequency dome.",
+        "avg_logprob": -0.15,
+        "no_speech_prob": 0.02,
+        "compression_ratio": 1.2,
+        "acoustic_stats": {"estimated_snr_db": 20.0, "rms_volume": 0.07, "clipping_ratio": 0.0},
+    }
+    suspected = [{"raw": "frequency dome", "suggested_term": "frequency domain", "score": 92.0}]
+
+    conf = compute_segment_confidence(
+        avg_logprob=seg["avg_logprob"],
+        no_speech_prob=seg["no_speech_prob"],
+        acoustic_stats=seg["acoustic_stats"],
+        matched_terms=0,
+        suspected_errors=0,  # even if acoustic/ASR signals look spotless
+        pass_agreement=0.95,
+    )
+    reasons = evaluate_segment(seg, None, "en", suspected, DEFAULT_THRESHOLDS)
+
+    assert conf["confidence_band"] == "high"
+    assert any("suspected_term_error" in r for r in reasons)
+
+
+def test_schema_accepts_null_text_segment():
+    seg = Segment(
+        start=1.0,
+        end=2.5,
+        text=None,
+        null_reason="silent_segment (rms_volume=0.00010 < 0.001)",
+        status="needs_review",
+        flag_reason="silent_segment (rms_volume=0.00010 < 0.001)",
+        confidence_score=0.18,
+        confidence_breakdown={"logprob": 0.5, "speech_presence": 0.1},
+    )
+    assert seg.text is None
+    assert seg.null_reason is not None

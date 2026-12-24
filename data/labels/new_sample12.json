@@ -1,0 +1,8 @@
+{
+  "lecture_id": "new_sample12",
+  "audio_file": "new_sample12.wav",
+  "language": "en",
+  "noise_level": "clean",
+  "reference_text": "Very slight touching so still zero shifted a little more and now you see that they start overlapping So I multiply them point wise and compute the integral",
+  "expected_keywords": []
+}

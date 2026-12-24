@@ -1,0 +1,8 @@
+{
+  "lecture_id": "new_sample01",
+  "audio_file": "new_sample01.wav",
+  "language": "en",
+  "noise_level": "clean",
+  "reference_text": "But the output is quite different from what you know with multiplication and addition. So if we convolve the two functions with each other.",
+  "expected_keywords": []
+}

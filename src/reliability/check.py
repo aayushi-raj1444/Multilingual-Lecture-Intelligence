@@ -15,6 +15,10 @@ from src.nlp.extract import (
     extract_lecture_info,
     load_glossary,
 )
+from src.reliability.confidence import (
+    compute_segment_confidence,
+    enforce_null_if_unreadable,
+)
 from src.schema import LectureOutput
 
 # Starting heuristic thresholds (calibrate on 30+ labelled clips in Week 4)
@@ -83,7 +87,7 @@ def evaluate_segment(
 ) -> List[str]:
     """Return human-readable flag reasons; an empty list means auto-accepted."""
     reasons: List[str] = []
-    text = str(seg.get("text", "")).strip()
+    text = str(seg.get("text") or "").strip()
 
     # Signal 1: Acoustic Health (prefer per-segment stats; fall back to clip-level)
     seg_ac = seg.get("acoustic_stats")
@@ -176,7 +180,7 @@ def run_two_pass_check(
         condition_on_previous_text=False,
     )
     pass2_text = " ".join(s.text.strip() for s in segs).strip()
-    pass1_text = str(seg.get("text", "")).strip()
+    pass1_text = str(seg.get("text") or "").strip()
     sim = float(fuzz.ratio(pass1_text.lower(), pass2_text.lower()))
     reason = f"model_disagreement (sim={sim:.1f}% < {min_sim:.0f}%)" if sim < min_sim else None
     return pass2_text, round(sim, 2), reason
@@ -279,9 +283,9 @@ def main() -> None:
             continue
         lid = str(data.get("lecture_id") or path.stem)
         seg_texts = [
-            str(s.get("text", "")).strip()
+            str(s.get("text") or "").strip()
             for s in data.get("segments", [])
-            if str(s.get("text", "")).strip()
+            if str(s.get("text") or "").strip()
         ]
         loaded.append((path, data, {
             "lecture_id": lid,
@@ -321,6 +325,7 @@ def main() -> None:
             )
             data["extracted_information"] = ext
         suspected = ext.get("suspected_term_errors", [])
+        glossary_matches = ext.get("glossary_matches", [])
 
         clip_ac = data.get("acoustic_stats")
         audio_path = audio_index.get(Path(str(data.get("audio_file", ""))).name)
@@ -328,9 +333,55 @@ def main() -> None:
 
         for seg_idx, seg in enumerate(segments):
             total_segs += 1
+            seg_ac = seg.get("acoustic_stats")
+            ac = seg_ac if isinstance(seg_ac, dict) else clip_ac
+            rms_val = ac.get("rms_volume") if isinstance(ac, dict) else None
+
+            # 1. Enforce null + explicit reason on empty/silent/unreadable segments
+            null_res = enforce_null_if_unreadable(
+                text=seg.get("text"),
+                no_speech_prob=seg.get("no_speech_prob"),
+                avg_logprob=seg.get("avg_logprob"),
+                rms_volume=rms_val,
+            )
+            if null_res["null_reason"] is not None:
+                seg["text"] = None
+                seg["null_reason"] = null_res["null_reason"]
+                seg["status"] = "needs_review"
+                seg["flag_reason"] = null_res["null_reason"]
+
+                conf = compute_segment_confidence(
+                    avg_logprob=seg.get("avg_logprob"),
+                    no_speech_prob=seg.get("no_speech_prob"),
+                    acoustic_stats=ac,
+                    matched_terms=0,
+                    suspected_errors=0,
+                    pass_agreement=None,
+                )
+                seg["confidence_score"] = conf["confidence_score"]
+                seg["confidence_breakdown"] = conf["components"]
+
+                flagged_in_file += 1
+                total_flagged += 1
+                review_queue.append({
+                    "lecture_id": lid,
+                    "audio_file": data.get("audio_file"),
+                    "detected_language": lang,
+                    "segment_index": seg_idx,
+                    "start": seg.get("start"),
+                    "end": seg.get("end"),
+                    "text": None,
+                    "null_reason": seg["null_reason"],
+                    "confidence_score": seg["confidence_score"],
+                    "flag_reason": seg["flag_reason"],
+                })
+                continue
+
+            seg["null_reason"] = None
             reasons = evaluate_segment(seg, clip_ac, lang, suspected, thresholds)
 
             pass2_info = {}
+            p2_sim: Optional[float] = None
             should_recheck = pass2_model is not None and audio_path is not None and (
                 bool(reasons) or lang == "hi"
             )
@@ -342,6 +393,26 @@ def main() -> None:
                     pass2_info = {"pass2_text": p2_text, "pass2_similarity": p2_sim}
                 if p2_reason:
                     reasons.append(p2_reason)
+
+            # 2. Compute explainable per-segment confidence (separate from validation)
+            text_norm = _norm_for_span_match(str(seg.get("text") or ""))
+            seg_matched_count = sum(
+                1 for term in glossary_matches
+                if _norm_for_span_match(str(term)) in text_norm
+            )
+            seg_suspected_count = sum(
+                1 for r in reasons if r.startswith("suspected_term_error:")
+            )
+            conf = compute_segment_confidence(
+                avg_logprob=seg.get("avg_logprob"),
+                no_speech_prob=seg.get("no_speech_prob"),
+                acoustic_stats=ac,
+                matched_terms=seg_matched_count,
+                suspected_errors=seg_suspected_count,
+                pass_agreement=(p2_sim / 100.0) if p2_sim is not None else None,
+            )
+            seg["confidence_score"] = conf["confidence_score"]
+            seg["confidence_breakdown"] = conf["components"]
 
             if reasons:
                 seg["status"] = "needs_review"
@@ -356,6 +427,8 @@ def main() -> None:
                     "start": seg.get("start"),
                     "end": seg.get("end"),
                     "text": seg.get("text"),
+                    "null_reason": None,
+                    "confidence_score": seg["confidence_score"],
                     "flag_reason": seg["flag_reason"],
                     **pass2_info,
                 })
