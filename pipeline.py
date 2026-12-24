@@ -18,7 +18,7 @@ from src.audio.slicer import save_audio_slice
 from src.audio.storage import initialize_database, save_lecture
 from src.nlp.extract import extract_lecture_info, load_glossary
 from src.nlp.language import detect_segment_language
-from src.reliability.check import evaluate_lecture_output
+from src.reliability.check import DEFAULT_THRESHOLDS, evaluate_segment
 from src.schema import AcousticStats, ExtractedInformation, LectureOutput
 
 
@@ -198,14 +198,42 @@ def process_file(
                     glossary=active_glossary,
                 )
                 result.extracted_information = ExtractedInformation(**info)
-
-                evaluated = evaluate_lecture_output(result)
-                if isinstance(evaluated, LectureOutput):
-                    result = evaluated
             except Exception as exc:
-                # Deliberate failure path: keep ASR result successful
                 print(
-                    f"[WARN] Optional NLP/reliability evaluation failed for {lecture_id}: {exc}"
+                    f"[WARN] Optional NLP extraction failed for {lecture_id}: {exc}"
+                )
+
+            try:
+                clip_ac = (
+                    result.acoustic_stats.model_dump()
+                    if result.acoustic_stats is not None
+                    else None
+                )
+                suspected = (
+                    result.extracted_information.suspected_term_errors
+                    if result.extracted_information is not None
+                    else []
+                )
+                any_flagged = False
+                for seg in result.segments:
+                    reasons = evaluate_segment(
+                        seg=seg.model_dump(),
+                        clip_acoustic=clip_ac,
+                        detected_language=result.detected_language,
+                        suspected_errors=suspected,
+                        thresholds=DEFAULT_THRESHOLDS,
+                    )
+                    if reasons:
+                        seg.status = "needs_review"
+                        seg.flag_reason = "; ".join(reasons)
+                        any_flagged = True
+                    else:
+                        seg.status = "accepted"
+                        seg.flag_reason = None
+                result.review_required = any_flagged
+            except Exception as exc:
+                print(
+                    f"[WARN] Optional reliability evaluation failed for {lecture_id}: {exc}"
                 )
 
     except Exception as exc:
