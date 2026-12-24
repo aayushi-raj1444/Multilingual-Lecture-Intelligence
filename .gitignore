@@ -5,3 +5,9 @@ __pycache__/
 temp_*.wav
 outputs/**/*.json
 .vscode/
+
+# Test and database artifacts
+.pytest_cache/
+*.db
+*.sqlite
+*.sqlite3

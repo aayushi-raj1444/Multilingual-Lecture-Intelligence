@@ -16,6 +16,7 @@ from src.asr.transcribe import (
 )
 from src.audio.features import extract_segment_features
 from src.audio.slicer import save_audio_slice
+from src.audio.storage import initialize_database, save_lecture
 from src.schema import AcousticStats, LectureOutput
 
 
@@ -51,21 +52,24 @@ def validate_audio_input(audio_path: Path) -> None:
 
 
 def to_acoustic_stats(raw_stats: Any) -> Optional[AcousticStats]:
-    """Normalize teammate's acoustic metrics into the locked AcousticStats model."""
+    """Normalize acoustic metrics into the locked AcousticStats model."""
     if raw_stats is None:
         return None
+
     if isinstance(raw_stats, AcousticStats):
         return raw_stats
+
     if isinstance(raw_stats, dict):
-        return AcousticStats(
-            rms_volume=raw_stats.get("rms_volume", raw_stats.get("rms")),
-            estimated_snr_db=raw_stats.get(
-                "estimated_snr_db", raw_stats.get("snr_db")
-            ),
-            clipping_ratio=raw_stats.get(
-                "clipping_ratio", raw_stats.get("clipping")
-            ),
+            quality_score=raw_stats.get("quality_score"),
         )
+
+    return AcousticStats(
+        rms_volume=getattr(raw_stats, "rms_volume", None),
+        estimated_snr_db=getattr(raw_stats, "estimated_snr_db", None),
+        clipping_ratio=getattr(raw_stats, "clipping_ratio", None),
+        quality_score=getattr(raw_stats, "quality_score", None),
+    )
+
     return AcousticStats(
         rms_volume=getattr(raw_stats, "rms_volume", None),
         estimated_snr_db=getattr(raw_stats, "estimated_snr_db", None),
@@ -207,6 +211,8 @@ def main() -> None:
     args = parser.parse_args()
 
     use_preprocess = not args.no_preprocess
+    db_path = Path("data") / "nebula.db"
+    initialize_database(db_path)
     audio_files = collect_audio_files(args.input)
     if not audio_files:
         fallback = make_error_output(
@@ -274,7 +280,7 @@ def main() -> None:
             beam_size=args.beam_size,
             vad_filter=vad_filter,
         )
-
+        save_lecture(result, db_path)
         if result.status == "success":
             ok_count += 1
             snr = (

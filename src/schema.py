@@ -3,11 +3,16 @@ from pydantic import BaseModel, Field
 
 
 class AcousticStats(BaseModel):
-    """Populated in Week 1/2 by the audio preprocessing module."""
+    """Acoustic measurements and provisional quality score."""
     rms_volume: Optional[float] = None
     estimated_snr_db: Optional[float] = None
     clipping_ratio: Optional[float] = None
-
+    quality_score: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=100.0,
+        description="Provisional normalized acoustic quality score (0-100)",
+    )
 
 class Segment(BaseModel):
     """Single timestamped speech segment from faster-whisper."""
