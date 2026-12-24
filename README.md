@@ -250,4 +250,44 @@ Evaluation report:
 | Original `data/raw/` recordings remain untouched | Verified |
 | Corrupted files produce structured error JSON without crashing | Verified through automated tests |
 
-The Week 1 core extraction pipeline and its functional exit criteria have been validated.</
+The Week 1 core extraction pipeline and its functional exit criteria have been validated.
+
+---
+
+## Week 2: Architecture Status & Benchmark
+
+- **Conditional Audio DSP (`src/audio/preprocess.py`):** 16 kHz mono FFmpeg conversion, loudness normalization, and SNR-gated spectral denoising (`SNR_DENOISING_THRESHOLD_DB=10.0`, `NOISE_REDUCTION_STRENGTH=0.3`). The 80 Hz high-pass filter remains disabled pending isolated A/B evaluation.
+- **Per-Segment Features, Slicing & Storage (`src/audio/features.py`, `src/audio/slicer.py`, `src/audio/storage.py`):** Extracts per-segment RMS, SNR, clipping ratio, ZCR, and speech rate (WPS), saves padded `.wav` segment slices to `temp/audio_slices/`, and persists lecture/segment records to SQLite (`data/nebula.db`).
+- **Technical NLP Extraction (`src/nlp/extract.py`, `src/nlp/language.py`, `data/glossary.json`):** Unicode-safe TF-IDF (`ngram_range=(1, 3)`), RapidFuzz + phonetic-skeleton glossary matching with Hindi Devanagari aliases (`70.1%` keyword recall across 20 clips), and per-segment language/code-switch tagging (toggleable via `--no-nlp`).
+- **3-Signal Reliability Engine (`src/reliability/check.py`):** Flags segments needing human review using acoustic health, Whisper uncertainty/hallucination checks, and suspected technical term errors; wired into `pipeline.py` with graceful fallback so optional NLP/reliability errors never fail a valid ASR run.
+- **Automated Tests (`tests/`):** 57 passing `pytest` tests covering audio preprocessing, per-segment features, audio slicing, SQLite storage, NLP extraction, reliability rules, and pipeline error fallbacks.
+
+### Week 2 Benchmark Results (Conditional SNR-Gated DSP)
+
+Evaluated across all 20 clips (`faster-whisper` `small`, `cpu`, `int8`, auto language detection; full breakdown in `docs/week2_dsp_report.md`):
+
+| Category | Samples | Average WER | Average CER |
+| :--- | :---: | :---: | :---: |
+| Clean English (`en/clean`) | 10 | 1.19% | 0.47% |
+| Noisy English (`en/noisy`) | 5 | 2.29% | 1.92% |
+| Clean Hindi (`hi/clean`) | 5 | 71.98% | 41.80% |
+| **Overall (Week 2)** | **20** | **19.16%** | **11.17%** |
+
+*Comparison vs. Week 1:* Overall WER improved from **21.39%** (Week 1 baseline) and **21.95%** (Week 1 preprocessed) to **19.16%**; overall CER improved from **14.33%** / **12.41%** to **11.17%**. All 20 clips had estimated SNR above 10 dB (24.48–44.25 dB), so spectral denoising was skipped on every clip.
+
+### Week 2 Reproduction Commands
+
+```powershell
+# 1. Full Week 2 pipeline (Preprocess + ASR + Features/Slices + NLP + Reliability + SQLite)
+python pipeline.py --input data/raw --output-dir outputs/w2_preprocessed/raw
+python pipeline.py --input data/noisy --output-dir outputs/w2_preprocessed/noisy
+
+# 2. CLI toggles (skip preprocessing or skip NLP/reliability)
+python pipeline.py --input data/raw/en/lecture_01.wav --output-dir outputs/test_raw --no-preprocess
+python pipeline.py --input data/raw/en/lecture_01.wav --output-dir outputs/test_no_nlp --no-nlp
+
+# 3. Evaluate WER/CER against ground-truth labels
+python -m src.eval.evaluate --labels-dir data/labels --pred-dir outputs/w2_preprocessed
+
+# 4. Run full automated test suite (57 tests)
+python -m pytest -v
