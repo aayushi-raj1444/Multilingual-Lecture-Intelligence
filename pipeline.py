@@ -1,4 +1,3 @@
-
 import argparse
 import tempfile
 from pathlib import Path
@@ -19,6 +18,7 @@ from src.audio.slicer import save_audio_slice
 from src.audio.storage import initialize_database, save_lecture
 from src.nlp.extract import extract_lecture_info, load_glossary
 from src.nlp.language import detect_segment_language
+from src.reliability.check import DEFAULT_THRESHOLDS, evaluate_segment
 from src.schema import AcousticStats, ExtractedInformation, LectureOutput
 
 
@@ -109,7 +109,7 @@ def process_file(
     use_nlp: bool = True,
     glossary: Optional[dict] = None,
 ) -> LectureOutput:
-    """Run validation -> optional preprocess -> ASR -> optional NLP -> JSON."""
+    """Run validation -> optional preprocess -> ASR -> features -> optional NLP/reliability -> JSON."""
     try:
         validate_audio_input(audio_path)
 
@@ -137,6 +137,7 @@ def process_file(
             lecture_id=lecture_id,
         )
 
+        # 1. Per-segment acoustic features & audio slices
         if result.status == "success" and audio_array is not None:
             for index, segment in enumerate(result.segments, start=1):
                 if segment.end <= segment.start:
@@ -166,34 +167,74 @@ def process_file(
                 except ValueError:
                     segment.audio_slice_path = None
 
-        if use_nlp and result.status == "success" and result.segments:
-            for seg in result.segments:
-                lang_info = detect_segment_language(
-                    seg.text,
-                    file_language=result.detected_language,
-                )
-                seg.language = lang_info["language"]
-                seg.is_code_switched = bool(
-                    lang_info["is_code_switched"]
-                )
-
-            seg_texts = [
-                s.text for s in result.segments if s.text.strip()
-            ]
-            full_text = " ".join(seg_texts)
-            active_glossary = (
-                glossary if glossary is not None else load_glossary()
-            )
-
-            info = extract_lecture_info(
-                full_text=full_text,
-                segments=seg_texts,
-                glossary=active_glossary,
-            )
-            result.extracted_information = ExtractedInformation(**info)
-
+        # 2. Assign clip-level acoustic stats BEFORE reliability evaluation
         if acoustic_stats is not None and result.status == "success":
             result.acoustic_stats = acoustic_stats
+
+        # 3. Optional NLP extraction & reliability evaluation (graceful fallback)
+        if use_nlp and result.status == "success" and result.segments:
+            try:
+                for seg in result.segments:
+                    lang_info = detect_segment_language(
+                        seg.text,
+                        file_language=result.detected_language,
+                    )
+                    seg.language = lang_info["language"]
+                    seg.is_code_switched = bool(
+                        lang_info["is_code_switched"]
+                    )
+
+                seg_texts = [
+                    s.text for s in result.segments if s.text.strip()
+                ]
+                full_text = " ".join(seg_texts)
+                active_glossary = (
+                    glossary if glossary is not None else load_glossary()
+                )
+
+                info = extract_lecture_info(
+                    full_text=full_text,
+                    segments=seg_texts,
+                    glossary=active_glossary,
+                )
+                result.extracted_information = ExtractedInformation(**info)
+            except Exception as exc:
+                print(
+                    f"[WARN] Optional NLP extraction failed for {lecture_id}: {exc}"
+                )
+
+            try:
+                clip_ac = (
+                    result.acoustic_stats.model_dump()
+                    if result.acoustic_stats is not None
+                    else None
+                )
+                suspected = (
+                    result.extracted_information.suspected_term_errors
+                    if result.extracted_information is not None
+                    else []
+                )
+                any_flagged = False
+                for seg in result.segments:
+                    reasons = evaluate_segment(
+                        seg=seg.model_dump(),
+                        clip_acoustic=clip_ac,
+                        detected_language=result.detected_language,
+                        suspected_errors=suspected,
+                        thresholds=DEFAULT_THRESHOLDS,
+                    )
+                    if reasons:
+                        seg.status = "needs_review"
+                        seg.flag_reason = "; ".join(reasons)
+                        any_flagged = True
+                    else:
+                        seg.status = "accepted"
+                        seg.flag_reason = None
+                result.review_required = any_flagged
+            except Exception as exc:
+                print(
+                    f"[WARN] Optional reliability evaluation failed for {lecture_id}: {exc}"
+                )
 
     except Exception as exc:
         result = make_error_output(
@@ -211,7 +252,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "NEBULA Week 2 CLI pipeline "
-            "(Raw -> Optional Preprocess -> ASR -> Optional NLP -> JSON)."
+            "(Raw -> Optional Preprocess -> ASR -> Optional NLP/Reliability -> JSON)."
         )
     )
     parser.add_argument(
@@ -234,7 +275,7 @@ def main() -> None:
     parser.add_argument(
         "--no-nlp",
         action="store_true",
-        help="Skip NLP keyword extraction, glossary matching, and segment language tagging.",
+        help="Skip NLP keyword extraction, glossary matching, reliability evaluation, and segment language tagging.",
     )
     parser.add_argument("--model", default="small", help="Whisper model size.")
     parser.add_argument("--device", default="cpu", help="cpu or cuda.")
