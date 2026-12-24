@@ -4,5 +4,11 @@
   "language": "hi",
   "noise_level": "clean",
   "reference_text": "बाइनरी फेज शिफ्ट कीं, या क्वाड्रैचर फेज़ शिफ्ट कीं, या सिकस्टीं क्वाड्रैचर फेज़ शिफ्ट आमपिटुध मोडलेशन,इसकी प्रफामेंस कैसी होती है, एक आ-दबलु-ज़-न चानल में, उसके बारे में जानकारी प्राप्त करें.",
-  "expected_keywords": []
+  "expected_keywords": [
+    "AWGN channel",
+    "BPSK",
+    "QPSK",
+    "16-QAM",
+    "quadrature amplitude modulation"
+  ]
 }

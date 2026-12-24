@@ -17,7 +17,9 @@ from src.asr.transcribe import (
 from src.audio.features import extract_segment_features
 from src.audio.slicer import save_audio_slice
 from src.audio.storage import initialize_database, save_lecture
-from src.schema import AcousticStats, LectureOutput
+from src.nlp.extract import extract_lecture_info, load_glossary
+from src.nlp.language import detect_segment_language
+from src.schema import AcousticStats, ExtractedInformation, LectureOutput
 
 
 def make_error_output(
@@ -60,6 +62,10 @@ def to_acoustic_stats(raw_stats: Any) -> Optional[AcousticStats]:
         return raw_stats
 
     if isinstance(raw_stats, dict):
+        return AcousticStats(
+            rms_volume=raw_stats.get("rms_volume"),
+            estimated_snr_db=raw_stats.get("estimated_snr_db"),
+            clipping_ratio=raw_stats.get("clipping_ratio"),
             quality_score=raw_stats.get("quality_score"),
         )
 
@@ -70,17 +76,11 @@ def to_acoustic_stats(raw_stats: Any) -> Optional[AcousticStats]:
         quality_score=getattr(raw_stats, "quality_score", None),
     )
 
-    return AcousticStats(
-        rms_volume=getattr(raw_stats, "rms_volume", None),
-        estimated_snr_db=getattr(raw_stats, "estimated_snr_db", None),
-        clipping_ratio=getattr(raw_stats, "clipping_ratio", None),
-    )
-
 
 def run_preprocess(
     audio_path: Path, temp_dir: Path
 ) -> Tuple[np.ndarray, Optional[AcousticStats]]:
-    """Run teammate's src/audio/preprocess.py in temp_dir and return (float32_audio, AcousticStats)."""
+    """Run preprocessing and return (float32_audio, AcousticStats)."""
     from src.audio.preprocess import calculate_acoustic_metrics, preprocess_audio
 
     temp_out_wav = temp_dir / f"{audio_path.stem}_processed.wav"
@@ -106,8 +106,10 @@ def process_file(
     compute_type: str = "int8",
     beam_size: int = 5,
     vad_filter: bool = True,
+    use_nlp: bool = True,
+    glossary: Optional[dict] = None,
 ) -> LectureOutput:
-    """Run one file through validation -> optional preprocess -> ASR -> JSON without crashing."""
+    """Run validation -> optional preprocess -> ASR -> optional NLP -> JSON."""
     try:
         validate_audio_input(audio_path)
 
@@ -116,7 +118,9 @@ def process_file(
 
         if use_preprocess:
             with tempfile.TemporaryDirectory(prefix="nebula_prep_") as tmp:
-                audio_array, acoustic_stats = run_preprocess(audio_path, Path(tmp))
+                audio_array, acoustic_stats = run_preprocess(
+                    audio_path, Path(tmp)
+                )
         else:
             audio_array = load_audio_ffmpeg(audio_path)
 
@@ -135,6 +139,9 @@ def process_file(
 
         if result.status == "success" and audio_array is not None:
             for index, segment in enumerate(result.segments, start=1):
+                if segment.end <= segment.start:
+                    continue
+
                 features = extract_segment_features(
                     audio=audio_array,
                     start=segment.start,
@@ -159,6 +166,32 @@ def process_file(
                 except ValueError:
                     segment.audio_slice_path = None
 
+        if use_nlp and result.status == "success" and result.segments:
+            for seg in result.segments:
+                lang_info = detect_segment_language(
+                    seg.text,
+                    file_language=result.detected_language,
+                )
+                seg.language = lang_info["language"]
+                seg.is_code_switched = bool(
+                    lang_info["is_code_switched"]
+                )
+
+            seg_texts = [
+                s.text for s in result.segments if s.text.strip()
+            ]
+            full_text = " ".join(seg_texts)
+            active_glossary = (
+                glossary if glossary is not None else load_glossary()
+            )
+
+            info = extract_lecture_info(
+                full_text=full_text,
+                segments=seg_texts,
+                glossary=active_glossary,
+            )
+            result.extracted_information = ExtractedInformation(**info)
+
         if acoustic_stats is not None and result.status == "success":
             result.acoustic_stats = acoustic_stats
 
@@ -176,7 +209,10 @@ def process_file(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="NEBULA Week 1 CLI pipeline (Raw -> Optional Preprocess -> ASR -> JSON)."
+        description=(
+            "NEBULA Week 2 CLI pipeline "
+            "(Raw -> Optional Preprocess -> ASR -> Optional NLP -> JSON)."
+        )
     )
     parser.add_argument(
         "--input",
@@ -195,6 +231,11 @@ def main() -> None:
         action="store_true",
         help="Skip audio preprocessing (raw baseline A/B mode).",
     )
+    parser.add_argument(
+        "--no-nlp",
+        action="store_true",
+        help="Skip NLP keyword extraction, glossary matching, and segment language tagging.",
+    )
     parser.add_argument("--model", default="small", help="Whisper model size.")
     parser.add_argument("--device", default="cpu", help="cpu or cuda.")
     parser.add_argument(
@@ -208,12 +249,16 @@ def main() -> None:
         action="store_true",
         help="Disable built-in Silero VAD filtering.",
     )
+
     args = parser.parse_args()
 
     use_preprocess = not args.no_preprocess
     db_path = Path("data") / "nebula.db"
     initialize_database(db_path)
+    use_nlp = not args.no_nlp
+
     audio_files = collect_audio_files(args.input)
+
     if not audio_files:
         fallback = make_error_output(
             lecture_id=args.input.stem or "empty_input",
@@ -227,14 +272,19 @@ def main() -> None:
         return
 
     mode = "PREPROCESSED" if use_preprocess else "RAW (no-preprocess)"
+    nlp_mode = "ON" if use_nlp else "OFF (--no-nlp)"
+
     print(
-        f"Mode: {mode} | Loading faster-whisper '{args.model}' "
+        f"Mode: {mode} | NLP: {nlp_mode} | "
+        f"Loading faster-whisper '{args.model}' "
         f"({args.device}, {args.compute_type})..."
     )
 
     try:
         model = WhisperModel(
-            args.model, device=args.device, compute_type=args.compute_type
+            args.model,
+            device=args.device,
+            compute_type=args.compute_type,
         )
     except Exception as exc:
         for audio_path in audio_files:
@@ -244,6 +294,7 @@ def main() -> None:
                 else Path(audio_path.name)
             )
             out_path = args.output_dir / rel_path.with_suffix(".json")
+
             err_result = make_error_output(
                 lecture_id=audio_path.stem,
                 audio_file=audio_path.name,
@@ -252,9 +303,12 @@ def main() -> None:
             )
             save_output(err_result, out_path)
             print(f"  [ERROR] {err_result.error} -> {out_path}")
+
         return
 
+    glossary = load_glossary() if use_nlp else None
     vad_filter = not args.no_vad
+
     ok_count = 0
     err_count = 0
 
@@ -268,6 +322,7 @@ def main() -> None:
         out_path = args.output_dir / rel_path.with_suffix(".json")
 
         print(f"Processing [{mode}]: {rel_path.as_posix()}")
+
         result = process_file(
             audio_path=audio_path,
             model=model,
@@ -279,8 +334,12 @@ def main() -> None:
             compute_type=args.compute_type,
             beam_size=args.beam_size,
             vad_filter=vad_filter,
+            use_nlp=use_nlp,
+            glossary=glossary,
         )
+
         save_lecture(result, db_path)
+
         if result.status == "success":
             ok_count += 1
             snr = (
@@ -299,7 +358,10 @@ def main() -> None:
             err_count += 1
             print(f"  [ERROR] {result.error} -> {out_path}")
 
-    print(f"\nDone ({mode}): {ok_count} succeeded, {err_count} failed.")
+    print(
+        f"\nDone ({mode}): "
+        f"{ok_count} succeeded, {err_count} failed."
+    )
 
 
 if __name__ == "__main__":
