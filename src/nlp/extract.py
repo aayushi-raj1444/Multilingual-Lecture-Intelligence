@@ -29,6 +29,15 @@ COMMON_NON_ERROR_WORDS: Set[str] = {
 
 _MORPH_SUFFIXES = ("", "s", "es", "ed", "er", "ers", "ing", "ly", "ive")
 
+# Blocked only as standalone 1-grams (kept inside phrases like "non causal")
+_STANDALONE_ONLY_STOPWORDS: Set[str] = {
+    "non", "sub", "pre", "post", "semi", "multi", "per", "via", "etc",
+}
+
+_KEEP_SHORT_LATIN: Set[str] = {
+    "am", "fm", "pm", "ct", "mr", "ai", "dc", "ac", "rf", "1d", "2d", "3d", "db", "hz",
+}
+
 STOPWORDS: Set[str] = {
     # English + split contraction fragments + lecture fillers
     "a", "an", "the", "and", "or", "but", "if", "then", "else", "when", "where",
@@ -51,6 +60,31 @@ STOPWORDS: Set[str] = {
     "way", "kind", "sort", "little", "lot", "big", "small", "new", "good",
     "give", "take", "make", "know", "think", "want", "need", "example", "examples",
     "course", "version", "applying", "applies", "follows", "follow",
+    # Additional English function words & lecture-talk fillers
+    "them", "than", "whose", "itself", "ourselves", "themselves",
+    "anything", "something", "someone", "everyone", "anyone", "somewhere",
+    "already", "yet", "always", "never", "often", "sometimes",
+    "usually", "actually", "basically", "essentially", "generally", "particularly",
+    "especially", "mainly", "mostly", "probably", "maybe", "perhaps",
+    "rather", "slightly", "almost", "nearly", "only", "even", "ever",
+    "however", "therefore", "thus", "hence", "although", "though", "while",
+    "since", "until", "unless", "before", "after", "during", "between", "through",
+    "without", "within", "over", "under", "above", "below", "around", "across",
+    "along", "behind", "beyond", "against", "among", "off", "out", "down", "up",
+    "back", "away", "too", "either", "neither", "instead", "otherwise",
+    "dealing", "deal", "deals", "allows", "allow", "allowed", "denoted", "denote",
+    "determine", "determined", "change", "changes", "changed", "obey", "obeys",
+    "superficial", "concept", "concepts", "issue", "issues", "future", "side",
+    "sides", "half", "whole", "rest", "amount", "amounts", "multiple", "dependent",
+    "observations", "observation", "processed", "talking", "talk", "welcome",
+    "everybody", "episode", "continue", "particular", "short", "recap", "useful",
+    "understand", "general", "remember", "appearance", "visualize", "lots",
+    "pretty", "certain", "specific", "various", "several", "obviously", "clearly",
+    "easily", "exploring", "introducing", "looking", "forward", "couple", "bunch",
+    "stuff", "question", "questions", "answer", "answers", "reason", "reasons",
+    "fact", "facts", "case", "cases", "part", "parts", "yeah", "yes", "um", "uh",
+    "people", "person", "trying", "tried", "explain", "explained", "explaining",
+    "saying", "said", "say", "tell", "telling", "show", "showing", "shown",
     # Hindi (Devanagari) + common ASR conversational fillers observed in lectures
     "है", "हैं", "था", "थे", "थी", "हो", "होता", "होती", "होते", "हुआ", "हुई", "हुए",
     "होगा", "होगी", "होंगे", "का", "की", "के", "को", "में", "मे", "मै", "मैं",
@@ -67,6 +101,9 @@ STOPWORDS: Set[str] = {
     "देख", "दिख", "देखें", "देखेंगे", "निकालेंगे", "सकता", "सकती", "सकते",
     "नहीं", "नहां", "क्या", "क्यों", "कैसे", "कैसी", "कैसा", "जैसे", "जिससे",
     "मतलब", "माध्यम", "माद्यम", "जानकारी", "वाला", "वाली", "वाले", "अप", "ता",
+    # Additional Hindi conversational fillers observed in sample_1–sample_5
+    "देंगे", "देगा", "अगते", "जानकरी", "हानकारी",
+    "बेसिकली", "वेसीकलि", "जाखे", "असका", "सावी", "अरेहित",
 }
 
 _DEVA_PHONETIC_MAP: Dict[str, str] = {
@@ -150,8 +187,19 @@ def _is_valid_ngram(term: str) -> bool:
     parts = term.split()
     if not parts:
         return False
-    if parts[0] in STOPWORDS or parts[-1] in STOPWORDS:
-        return False
+    if len(parts) == 1:
+        tok = parts[0]
+        if tok in STOPWORDS or tok in _STANDALONE_ONLY_STOPWORDS:
+            return False
+        if len(tok) <= 2 and _LATIN_WORD_RE.match(tok) and tok not in _KEEP_SHORT_LATIN:
+            return False
+    else:
+        if parts[0] in STOPWORDS or parts[-1] in STOPWORDS:
+            return False
+        # Drop 2-grams containing any stopword, or 3-grams that are mostly stopwords
+        sw_count = sum(1 for p in parts if p in STOPWORDS)
+        if sw_count >= len(parts) - 1:
+            return False
     if all(part.isdigit() for part in parts):
         return False
     return True
@@ -306,7 +354,6 @@ def _is_morph_variant(a: str, b: str) -> bool:
         if a[prefix_len - 1] == "e" and {rem_a, rem_b}.issubset({"d", "r", "rs", "s"}):
             return True
     return False
-
 
 
 def match_glossary(
