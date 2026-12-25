@@ -4,5 +4,8 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "And the 2D version will become very important when we are actually talking about the imaging systems. So this will be the kind of topic that we're talking about.",
-  "expected_keywords": []
+  "expected_keywords": [
+    "2D version",
+    "imaging systems"
+  ]
 }
