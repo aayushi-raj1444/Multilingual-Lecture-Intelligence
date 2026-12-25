@@ -4,5 +4,8 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "against each other and then compute essentially the weighted integral over the two functions. So this is very easy here with the rectangular function. If I shift them like on the left hand side",
-  "expected_keywords": []
+  "expected_keywords": [
+    "weighted integral",
+    "rectangular function"
+  ]
 }

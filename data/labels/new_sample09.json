@@ -4,5 +4,9 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "the 1D convolution. And this is our example. We have the rectangular function and the triangular function. We shift the two.",
-  "expected_keywords": []
+  "expected_keywords": [
+    "1D convolution",
+    "rectangular function",
+    "triangular function"
+  ]
 }
