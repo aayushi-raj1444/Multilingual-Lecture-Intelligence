@@ -4,5 +4,9 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "So let's have a look at how this is actually computed. Now the convolution is an integration from minus infinity to plus infinity.",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "convolution",
+  "integration",
+  "minus infinity",
+  "plus infinity"
+]}
