@@ -4,5 +4,8 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "the video after the next video. So then we'll talk about image processing now we're only talking about 1D signals. So let's look at",
-  "expected_keywords": []
+  "expected_keywords": [
+    "image processing",
+    "1D signals"
+  ]
 }
