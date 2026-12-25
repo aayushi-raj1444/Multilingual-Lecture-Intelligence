@@ -1,4 +1,5 @@
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -26,7 +27,7 @@ def _connect(db_path: Union[str, Path]) -> sqlite3.Connection:
 
 
 def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
-    """Create the lecture and audio-segment tables if they do not exist."""
+    """Create tables and safely migrate existing databases."""
     with _connect(db_path) as connection:
         connection.executescript(
             """
@@ -72,6 +73,7 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
 
                 status TEXT NOT NULL DEFAULT 'pending',
                 flag_reason TEXT,
+                terminology_suggestions TEXT NOT NULL DEFAULT '[]',
                 language TEXT,
                 is_code_switched INTEGER,
 
@@ -86,6 +88,22 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
             ON audio_segments (lecture_id, segment_index);
             """
         )
+
+        # Safely add the column to databases created before this change.
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(audio_segments)"
+            ).fetchall()
+        }
+
+        if "terminology_suggestions" not in columns:
+            connection.execute(
+                """
+                ALTER TABLE audio_segments
+                ADD COLUMN terminology_suggestions TEXT NOT NULL DEFAULT '[]'
+                """
+            )
 
 
 def save_lecture(
@@ -154,6 +172,8 @@ def save_lecture(
         for index, segment in enumerate(result.segments):
             stats = segment.acoustic_stats
 
+            suggestions = getattr(segment, "terminology_suggestions", []) or []
+
             segment_rows.append(
                 (
                     result.lecture_id,
@@ -179,6 +199,7 @@ def save_lecture(
 
                     segment.status,
                     segment.flag_reason,
+                    json.dumps(suggestions, ensure_ascii=False),
                     segment.language,
                     (
                         int(segment.is_code_switched)
@@ -198,15 +219,30 @@ def save_lecture(
                     clipping_ratio, quality_score,
                     zcr, speech_rate_wps,
                     avg_logprob, no_speech_prob, compression_ratio,
-                    status, flag_reason, language, is_code_switched
+                    status, flag_reason, terminology_suggestions,
+                    language, is_code_switched
                 )
                 VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 segment_rows,
             )
+
+
+def _deserialize_segment_row(row: sqlite3.Row) -> Dict[str, Any]:
+    """Convert a database row into a dictionary with parsed suggestions."""
+    item = dict(row)
+
+    try:
+        item["terminology_suggestions"] = json.loads(
+            item.get("terminology_suggestions") or "[]"
+        )
+    except (json.JSONDecodeError, TypeError):
+        item["terminology_suggestions"] = []
+
+    return item
 
 
 def get_lectures(
@@ -241,7 +277,7 @@ def get_segments(
             (lecture_id,),
         ).fetchall()
 
-    return [dict(row) for row in rows]
+    return [_deserialize_segment_row(row) for row in rows]
 
 
 def get_review_segments(
@@ -274,7 +310,7 @@ def get_review_segments(
     with _connect(db_path) as connection:
         rows = connection.execute(query, params).fetchall()
 
-    return [dict(row) for row in rows]
+    return [_deserialize_segment_row(row) for row in rows]
 
 
 def get_audio_slice_path(

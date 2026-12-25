@@ -46,16 +46,31 @@ These are observed benchmark differences, not proof that conditional denoising c
 2. **English ASR performance:** Clean English averaged 1.19% WER, while noisy overlapped English averaged 2.29% WER.
 3. **Hindi remains challenging:** Hindi averaged 71.98% WER and 41.80% CER. These higher error rates substantially affect the overall averages and should be considered separately from English performance.
 4. **SNR estimator limitation:** The estimated SNR ranges for clean and overlapped English are similar. The current estimator may not adequately represent interference caused by overlapping speakers.
-5. **High-pass filter:** The 80 Hz high-pass filter remains disabled in the main preprocessing pipeline. Its isolated A/B test must be evaluated separately before enabling it.
+5. **High-pass filter A/B evaluation:** An isolated 80 Hz HPF comparison was conducted on all five noisy English recordings using identical faster-whisper settings. Without HPF, the average across the five recordings was 2.02% WER and 1.78% CER; with HPF, it was 2.33% WER and 1.87% CER. HPF worsened the aggregate results, so it remains disabled in the main preprocessing pipeline.
 
 ## 5. Next Steps
 
 - Investigate why overlapped speech receives relatively high estimated SNR values.
 - Validate the SNR estimator and threshold using representative clean and overlapped recordings. Do not lower the threshold merely to force denoising.
-- Complete the isolated 80 Hz high-pass filter comparison before changing the main pipeline.
+- Keep the 80 Hz high-pass filter disabled based on the completed five-recording A/B evaluation.
 - Continue testing short segments, pure silence, clipped audio, invalid segment boundaries, and audio-slicer bounds.
 - Preserve the Week 1 benchmark CSV files for reproducible comparisons.
 
+## 6. Week 2 Buddy Check — NLP Integration
+- Confirmed Member B's NLP integration is present in `main` through the merged Week 2 NLP integration PR.
+- Ran the integrated pipeline on the unseen recording `data/raw/en/lecture_10.wav`.
+- Processing completed successfully: 5 speech chunks, 18 ASR segments, detected language English (p=0.999).
+- Verified that `extracted_information` was populated:
+  - Topic: Signals And Systems
+  - Glossary matches included Fourier transform, Fourier series, causality, linearity, and systems theory.
+  - Suspected terminology correction: "imaging processing" → "image processing" (88.24 similarity).
+- Keyword extraction returned some generic words alongside relevant terms. This is a known quality limitation; Member B's NLP implementation was reviewed without modifying its code during the Buddy Check.
+
+Result: The unseen-lecture integration check succeeded. NLP output is populated, with keyword precision identified as an area for improvement.
 ## Conclusion
 
-The conditional SNR gate is implemented and operational, and the 20-clip ASR benchmark completed successfully. However, none of the current clips triggered spectral denoising. The next DSP improvement should focus on validating the SNR estimator and independently evaluating the high-pass filter.
+The conditional SNR gate is implemented and operational, and the 20-clip ASR benchmark completed successfully. However, none of the 20 clips triggered spectral denoising, indicating that the current SNR estimator may not adequately identify overlapping speech.
+
+The isolated 80 Hz HPF evaluation across all five noisy English recordings showed slightly worse aggregate WER and CER with filtering. Therefore, HPF remains disabled in the main preprocessing pipeline.
+
+The next focus is validating the SNR estimator and proceeding with the Week 3 reliability and human-in-the-loop implementation tasks.

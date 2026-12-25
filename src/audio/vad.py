@@ -133,6 +133,10 @@ def get_speech_timestamps(
 
             silence_start = None
 
+        elif speech_start is not None and probability >= VAD_NEG_THRESHOLD:
+            # Intermediate probability is uncertain, not confirmed silence.
+            silence_start = None
+
         elif speech_start is not None and probability < VAD_NEG_THRESHOLD:
             if silence_start is None:
                 silence_start = current_sample

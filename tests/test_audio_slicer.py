@@ -69,3 +69,16 @@ def test_save_audio_slice_rejects_invalid_sample_rate(tmp_path):
         save_audio_slice(
             audio, 0, 0.5, tmp_path, 1, sample_rate=0
         )
+def test_save_audio_slice_clamps_end_to_recording_duration(tmp_path):
+    sample_rate = 16000
+    audio = np.ones(16000, dtype=np.float32)
+
+    output_path = save_audio_slice(
+        audio, 0.5, 2.0, tmp_path, 3,
+        sample_rate=sample_rate,
+    )
+
+    saved_audio, saved_rate = sf.read(output_path)
+
+    assert saved_rate == sample_rate
+    assert len(saved_audio) == 12000

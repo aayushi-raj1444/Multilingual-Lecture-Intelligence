@@ -92,3 +92,27 @@ def test_supported_audio_formats(tmp_path, extension):
     assert processed_rate == 16000
     assert len(processed) > 0
     assert np.all(np.isfinite(processed))
+
+def test_very_short_audio_metrics():
+    """Audio shorter than one analysis frame should return no SNR."""
+    from src.audio.preprocess import calculate_acoustic_metrics
+
+    audio = np.ones(160, dtype=np.float32) * 0.1
+
+    metrics = calculate_acoustic_metrics(audio)
+
+    assert metrics["estimated_snr_db"] is None
+    assert metrics["rms_volume"] > 0
+    assert metrics["quality_score"] is not None
+
+def test_normalize_loudness_prevents_clipping():
+    """Loudness normalization should prevent peaks from exceeding 0.99."""
+    from src.audio.preprocess import normalize_loudness
+
+    audio = np.zeros(16000, dtype=np.float32)
+    audio[0] = 1.0
+
+    normalized = normalize_loudness(audio)
+
+    assert np.all(np.isfinite(normalized))
+    assert np.max(np.abs(normalized)) <= 0.99

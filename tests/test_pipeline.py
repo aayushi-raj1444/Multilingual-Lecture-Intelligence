@@ -395,3 +395,106 @@ def test_pipeline_success_path_with_mocked_audio_and_model(tmp_path: Path, monke
 
     reloaded = LectureOutput.model_validate_json(out_path.read_text(encoding="utf-8"))
     assert reloaded.status == "success"
+def test_pipeline_skips_acoustic_processing_for_out_of_range_segment(
+    tmp_path: Path, monkeypatch
+):
+    """Segments beyond recording duration retain None acoustic fields."""
+    dummy_wav = tmp_path / "sample_4.mp3"
+    dummy_wav.write_bytes(b"dummy audio")
+
+    fake_waveform = np.zeros(16000 * 10, dtype=np.float32)
+    fake_file_stats = AcousticStats(
+        rms_volume=0.05,
+        estimated_snr_db=20.0,
+        clipping_ratio=0.0,
+    )
+    fake_segment_stats = AcousticStats(
+        rms_volume=0.04,
+        estimated_snr_db=18.0,
+        clipping_ratio=0.0,
+    )
+
+    fake_result = LectureOutput(
+        lecture_id="sample_4",
+        audio_file=str(dummy_wav),
+        detected_language="hi",
+        language_probability=0.98,
+        model_metadata=ModelMetadata(
+            model_name="small",
+            device="cpu",
+            compute_type="int8",
+            beam_size=5,
+            vad_filter=True,
+            duration_sec=10.0,
+        ),
+        segments=[
+            Segment(start=1.0, end=3.0, text="valid segment"),
+            Segment(start=11.0, end=13.0, text="out of range segment"),
+        ],
+    )
+
+    feature_calls = []
+    slice_calls = []
+
+    monkeypatch.setattr(
+        pipeline,
+        "run_preprocess",
+        lambda audio_path, temp_dir: (fake_waveform, fake_file_stats),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "transcribe_audio",
+        lambda **kwargs: fake_result,
+    )
+
+    def fake_extract_features(*args, **kwargs):
+        feature_calls.append(True)
+        return {
+            "acoustic_stats": fake_segment_stats,
+            "zcr": 0.12,
+            "speech_rate_wps": 2.5,
+        }
+
+    def fake_save_slice(*args, **kwargs):
+        slice_calls.append(True)
+        return "fake_slice.wav"
+
+    monkeypatch.setattr(
+        pipeline, "extract_segment_features", fake_extract_features
+    )
+    monkeypatch.setattr(
+        pipeline, "save_audio_slice", fake_save_slice
+    )
+
+    result = pipeline.process_file(
+        audio_path=dummy_wav,
+        model=None,
+        output_path=tmp_path / "out" / "sample_4.json",
+        lecture_id="sample_4",
+        use_preprocess=True,
+        use_nlp=False,
+    )
+
+    assert result.status == "success"
+
+    valid, out_of_range = result.segments
+
+    # Valid segment receives acoustic features and a slice path.
+    assert valid.acoustic_stats is not None
+    assert valid.zcr == 0.12
+    assert valid.speech_rate_wps == 2.5
+    assert valid.audio_slice_path == "fake_slice.wav"
+
+    # Out-of-range segment retains its original ASR data,
+    # but receives no misleading acoustic metrics.
+    assert out_of_range.text == "out of range segment"
+    assert out_of_range.start == 11.0
+    assert out_of_range.end == 13.0
+    assert out_of_range.acoustic_stats is None
+    assert out_of_range.zcr is None
+    assert out_of_range.speech_rate_wps is None
+    assert out_of_range.audio_slice_path is None
+
+    # Only the valid segment was processed.
+    assert len(feature_calls) == 1
+    assert len(slice_calls) == 1
