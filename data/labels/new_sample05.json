@@ -1,0 +1,13 @@
+{
+  "lecture_id": "new_sample05",
+  "audio_file": "new_sample05.wav",
+  "language": "en",
+  "noise_level": "clean",
+  "reference_text": "add the two up. So the convolution is essentially shifting two functions aside of each other and then we multiply the two and add them up.",
+"expected_keywords": [
+  "convolution",
+  "shifting",
+  "functions",
+  "multiply",
+  "add"
+]}

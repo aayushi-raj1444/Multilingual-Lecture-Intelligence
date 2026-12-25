@@ -1,0 +1,12 @@
+{
+  "lecture_id": "new_sample06",
+  "audio_file": "new_sample06.wav",
+  "language": "en",
+  "noise_level": "clean",
+  "reference_text": "Obviously, this is also defined in 2D space and then we have a double integration and we have two variables that we are actually integrating on.",
+"expected_keywords": [
+  "2D space",
+  "double integration",
+  "variables",
+  "integrating"
+]}
