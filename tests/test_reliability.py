@@ -177,4 +177,151 @@ def test_suspected_term_error_boundaries():
         {"raw": "चानल", "suggested_term": "channel", "score": 100.0}
     ]
     _, hi_suggestions = evaluate_segment(
-        hi_seg, None, "hi",
+        hi_seg, None, "hi", hi_err, DEFAULT_THRESHOLDS
+    )
+    assert len(hi_suggestions) == 1
+    assert hi_suggestions[0]["raw"] == "चानल"
+    assert hi_suggestions[0]["suggested_term"] == "channel"
+    assert hi_suggestions[0]["score"] == 100.0
+
+    en_seg = {"text": "We study frequency dome today."}
+    en_err = [
+        {
+            "raw": "frequency dome",
+            "suggested_term": "frequency domain",
+            "score": 86.7,
+        }
+    ]
+    _, en_suggestions = evaluate_segment(
+        en_seg, None, "en", en_err, DEFAULT_THRESHOLDS
+    )
+    assert len(en_suggestions) == 1
+    assert en_suggestions[0]["raw"] == "frequency dome"
+    assert en_suggestions[0]["suggested_term"] == "frequency domain"
+    assert en_suggestions[0]["score"] == 86.7
+
+    sub_seg = {"text": "Look at domes."}
+    sub_err = [
+        {"raw": "dome", "suggested_term": "domain", "score": 85.0}
+    ]
+    _, sub_suggestions = evaluate_segment(
+        sub_seg, None, "en", sub_err, DEFAULT_THRESHOLDS
+    )
+    assert sub_suggestions == []
+
+
+def test_run_two_pass_skips_tiny_segment():
+    res = run_two_pass_check(
+        model=None,
+        audio_path=Path("missing.wav"),
+        seg={"start": 1.0, "end": 1.2, "text": "x"},
+        detected_language="hi",
+        min_sim=65.0,
+    )
+    assert res == (None, None, None)
+
+
+def test_evaluate_against_csv_metrics(tmp_path: Path, capsys):
+    csv_path = tmp_path / "eval.csv"
+    csv_path.write_text(
+        "lecture_id,wer\n"
+        "c1,0.30\n"
+        "c2,0.05\n"
+        "c3,0.25\n"
+        "c4,0.02\n",
+        encoding="utf-8",
+    )
+    summaries = [
+        {"lecture_id": "c1", "review_required": True},
+        {"lecture_id": "c2", "review_required": True},
+        {"lecture_id": "c3", "review_required": False},
+        {"lecture_id": "c4", "review_required": False},
+    ]
+    evaluate_against_csv(summaries, csv_path, wer_bad_thresh=0.15)
+    out = capsys.readouterr().out
+    assert "TP=1 | FP=1 | FN=1 | TN=1" in out
+    assert "Precision=0.50 | Recall=0.50 | F1=0.50" in out
+
+
+def test_confidence_formula_bounds_and_breakdown():
+    res = compute_segment_confidence(
+        avg_logprob=-0.25,
+        no_speech_prob=0.05,
+        acoustic_stats={"estimated_snr_db": 18.0, "rms_volume": 0.06, "clipping_ratio": 0.0},
+        matched_terms=2,
+        suspected_errors=0,
+        pass_agreement=0.92,
+    )
+    assert 0.0 <= res["confidence_score"] <= 1.0
+    assert res["confidence_band"] == "high"
+    assert set(res["components"].keys()) == set(WEIGHTS.keys())
+    assert abs(sum(WEIGHTS.values()) - 1.0) < 1e-6
+
+
+def test_null_enforced_on_empty_silent_and_unreadable_segments():
+    empty = enforce_null_if_unreadable(text="   ")
+    assert empty["text"] is None
+    assert empty["null_reason"] == "empty_transcript"
+
+    silent = enforce_null_if_unreadable(text="hallucinated words", rms_volume=0.0002)
+    assert silent["text"] is None
+    assert "silent_segment" in silent["null_reason"]
+
+    no_speech = enforce_null_if_unreadable(text="Thank you.", no_speech_prob=0.95)
+    assert no_speech["text"] is None
+    assert "high_no_speech_prob" in no_speech["null_reason"]
+
+    garbled = enforce_null_if_unreadable(text="asdf??", avg_logprob=-2.4)
+    assert garbled["text"] is None
+    assert "unreadable_asr_output" in garbled["null_reason"]
+
+    clean = enforce_null_if_unreadable(
+        text="Fourier transform maps time to frequency.",
+        no_speech_prob=0.05,
+        avg_logprob=-0.2,
+        rms_volume=0.05,
+    )
+    assert clean["text"] == "Fourier transform maps time to frequency."
+    assert clean["null_reason"] is None
+
+
+def test_high_confidence_wrong_output_still_fails_validation():
+    seg = {
+        "start": 0.0,
+        "end": 4.0,
+        "text": "We analyze the signal in the frequency dome.",
+        "avg_logprob": -0.15,
+        "no_speech_prob": 0.02,
+        "compression_ratio": 1.2,
+        "acoustic_stats": {"estimated_snr_db": 20.0, "rms_volume": 0.07, "clipping_ratio": 0.0},
+    }
+    suspected = [{"raw": "frequency dome", "suggested_term": "frequency domain", "score": 92.0}]
+
+    conf = compute_segment_confidence(
+        avg_logprob=seg["avg_logprob"],
+        no_speech_prob=seg["no_speech_prob"],
+        acoustic_stats=seg["acoustic_stats"],
+        matched_terms=0,
+        suspected_errors=0,  # even if acoustic/ASR signals look spotless
+        pass_agreement=0.95,
+    )
+    _, suggestions = evaluate_segment(seg, None, "en", suspected, DEFAULT_THRESHOLDS)
+
+    assert conf["confidence_band"] == "high"
+    assert len(suggestions) == 1
+    assert suggestions[0]["suggested_term"] == "frequency domain"
+
+
+def test_schema_accepts_null_text_segment():
+    seg = Segment(
+        start=1.0,
+        end=2.5,
+        text=None,
+        null_reason="silent_segment (rms_volume=0.00010 < 0.001)",
+        status="needs_review",
+        flag_reason="silent_segment (rms_volume=0.00010 < 0.001)",
+        confidence_score=0.18,
+        confidence_breakdown={"logprob": 0.5, "speech_presence": 0.1},
+    )
+    assert seg.text is None
+    assert seg.null_reason is not None

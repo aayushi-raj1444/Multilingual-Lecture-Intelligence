@@ -136,11 +136,10 @@ def process_file(
             audio_array=audio_array,
             lecture_id=lecture_id,
         )
-
-        # 1. Per-segment acoustic features & audio slices
         if result.status == "success" and audio_array is not None:
+            audio_duration = len(audio_array) / 16000.0
             for index, segment in enumerate(result.segments, start=1):
-                if segment.end <= segment.start:
+                if segment.end <= segment.start or segment.start >= audio_duration:
                     continue
 
                 features = extract_segment_features(
