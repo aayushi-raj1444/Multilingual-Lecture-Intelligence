@@ -369,7 +369,8 @@ def test_pipeline_success_path_with_mocked_audio_and_model(tmp_path: Path, monke
     dummy_wav.write_bytes(b"RIFF....WAVE")
     out_path = tmp_path / "out" / "clean_01.json"
 
-    fake_waveform = np.zeros(16000, dtype=np.float32)
+    t = np.linspace(0.0, 1.0, 16000, endpoint=False, dtype=np.float32)
+    fake_waveform = (0.07 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
     fake_stats = AcousticStats(rms_volume=0.05, estimated_snr_db=20.0, clipping_ratio=0.0)
 
     monkeypatch.setattr(

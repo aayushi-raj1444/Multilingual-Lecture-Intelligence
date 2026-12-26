@@ -1,4 +1,5 @@
 import argparse
+import json
 import tempfile
 from pathlib import Path
 from typing import Any, Optional, Tuple
@@ -18,8 +19,17 @@ from src.audio.slicer import save_audio_slice
 from src.audio.storage import initialize_database, save_lecture
 from src.nlp.extract import extract_lecture_info, load_glossary
 from src.nlp.language import detect_segment_language
-from src.reliability.check import DEFAULT_THRESHOLDS, evaluate_segment
-from src.schema import AcousticStats, ExtractedInformation, LectureOutput
+from src.reliability.check import evaluate_lecture_output
+from src.reliability.conflicts import (
+    compute_pass_agreement_map,
+    detect_all_conflicts,
+)
+from src.schema import (
+    AcousticStats,
+    ConflictRecord,
+    ExtractedInformation,
+    LectureOutput,
+)
 
 
 def make_error_output(
@@ -95,6 +105,46 @@ def run_preprocess(
     return audio_array, to_acoustic_stats(raw_stats)
 
 
+def _load_raw_json(
+    raw_dir: Optional[Path],
+    rel_path: Optional[Path],
+    lecture_id: str,
+) -> Optional[dict]:
+    """Load a matching status='success' raw transcript JSON if available."""
+    if raw_dir is None or not raw_dir.exists():
+        return None
+
+    candidates = []
+    if rel_path is not None:
+        candidates.append(raw_dir / rel_path.with_suffix(".json"))
+    candidates.append(raw_dir / f"{lecture_id}.json")
+
+    seen = set()
+    for path in candidates:
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(data, dict) and data.get("status") == "success":
+            return data
+
+    # Fallback for nested layouts like outputs/w2_raw/raw/en/lecture_01.json
+    for path in sorted(raw_dir.rglob(f"{lecture_id}.json")):
+        if path in seen:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(data, dict) and data.get("status") == "success":
+            return data
+
+    return None
+
+
 def process_file(
     audio_path: Path,
     model: Any,
@@ -108,8 +158,12 @@ def process_file(
     vad_filter: bool = True,
     use_nlp: bool = True,
     glossary: Optional[dict] = None,
+    raw_dir: Optional[Path] = None,
+    compare_raw: bool = False,
+    rel_path: Optional[Path] = None,
+    raw_output: Optional[dict] = None,
 ) -> LectureOutput:
-    """Run validation -> optional preprocess -> ASR -> features -> optional NLP/reliability -> JSON."""
+    """Run validation -> optional preprocess -> ASR -> features -> NLP/reliability/conflicts -> JSON."""
     try:
         validate_audio_input(audio_path)
 
@@ -136,6 +190,8 @@ def process_file(
             audio_array=audio_array,
             lecture_id=lecture_id,
         )
+
+        # 1. Per-segment acoustic features & padded audio slices
         if result.status == "success" and audio_array is not None:
             audio_duration = len(audio_array) / 16000.0
             for index, segment in enumerate(result.segments, start=1):
@@ -146,7 +202,7 @@ def process_file(
                     audio=audio_array,
                     start=segment.start,
                     end=segment.end,
-                    text=segment.text,
+                    text=segment.text or "",
                     sample_rate=16000,
                 )
 
@@ -166,73 +222,120 @@ def process_file(
                 except ValueError:
                     segment.audio_slice_path = None
 
-        # 2. Assign clip-level acoustic stats BEFORE reliability evaluation
+        # 2. Assign clip-level acoustic stats BEFORE reliability evaluation runs
         if acoustic_stats is not None and result.status == "success":
             result.acoustic_stats = acoustic_stats
 
-        # 3. Optional NLP extraction & reliability evaluation (graceful fallback)
-        if use_nlp and result.status == "success" and result.segments:
-            try:
-                for seg in result.segments:
-                    lang_info = detect_segment_language(
-                        seg.text,
-                        file_language=result.detected_language,
-                    )
-                    seg.language = lang_info["language"]
-                    seg.is_code_switched = bool(
-                        lang_info["is_code_switched"]
+        # 3. Post-processing stages (never run on non-success ASR outputs)
+        if result.status == "success":
+            # A. Optional NLP extraction & segment language tagging (--no-nlp skips cleanly)
+            if use_nlp and result.segments:
+                try:
+                    for seg in result.segments:
+                        if seg.text and seg.text.strip():
+                            lang_info = detect_segment_language(
+                                seg.text,
+                                file_language=result.detected_language,
+                            )
+                            seg.language = lang_info["language"]
+                            seg.is_code_switched = bool(
+                                lang_info["is_code_switched"]
+                            )
+
+                    seg_texts = [
+                        s.text.strip()
+                        for s in result.segments
+                        if s.text and s.text.strip()
+                    ]
+                    if seg_texts:
+                        full_text = " ".join(seg_texts)
+                        active_glossary = (
+                            glossary if glossary is not None else load_glossary()
+                        )
+                        info = extract_lecture_info(
+                            full_text=full_text,
+                            segments=seg_texts,
+                            glossary=active_glossary,
+                        )
+                        result.extracted_information = (
+                            ExtractedInformation.model_validate(info)
+                        )
+                except Exception as exc:
+                    print(
+                        f"[WARN] Optional NLP extraction failed for {lecture_id}: {exc}"
                     )
 
-                seg_texts = [
-                    s.text for s in result.segments if s.text.strip()
+            # B. Optional raw pass lookup / inline comparison (runs even if segments == [])
+            raw_dict: Optional[dict] = raw_output
+            if raw_dict is None and raw_dir is not None:
+                try:
+                    raw_dict = _load_raw_json(raw_dir, rel_path, lecture_id)
+                except Exception as exc:
+                    print(f"[WARN] Loading raw JSON failed for {lecture_id}: {exc}")
+
+            if raw_dict is None and compare_raw and use_preprocess:
+                try:
+                    raw_audio = load_audio_ffmpeg(audio_path)
+                    raw_res = transcribe_audio(
+                        audio_path=audio_path,
+                        model=model,
+                        model_name=model_name,
+                        device=device,
+                        compute_type=compute_type,
+                        beam_size=beam_size,
+                        vad_filter=vad_filter,
+                        preprocessed=False,
+                        audio_array=raw_audio,
+                        lecture_id=lecture_id,
+                    )
+                    if raw_res.status == "success":
+                        raw_dict = raw_res.model_dump()
+                except Exception as exc:
+                    print(
+                        f"[WARN] Raw comparison pass failed for {lecture_id}: {exc}"
+                    )
+
+            # C. Reliability + Confidence + Null enforcement (decoupled from src.nlp.extract)
+            pass_agreement_map = {}
+            if raw_dict is not None:
+                try:
+                    pass_agreement_map = compute_pass_agreement_map(
+                        raw_dict,
+                        result.model_dump(),
+                    )
+                except Exception as exc:
+                    print(
+                        f"[WARN] Pass agreement calculation failed for {lecture_id}: {exc}"
+                    )
+
+            try:
+                result = evaluate_lecture_output(
+                    result,
+                    run_nlp=False,
+                    pass_agreement_map=pass_agreement_map or None,
+                )
+            except Exception as exc:
+                print(
+                    f"[WARN] Optional reliability/confidence evaluation failed "
+                    f"for {lecture_id}: {exc}"
+                )
+
+            # D. Conflict detection (raw vs. preprocessed + glossary vs. suspected errors)
+            try:
+                raw_conflicts = detect_all_conflicts(
+                    primary_output=result.model_dump(),
+                    raw_output=raw_dict,
+                )
+                result.conflicts = [
+                    ConflictRecord.model_validate(c) for c in raw_conflicts
                 ]
-                full_text = " ".join(seg_texts)
-                active_glossary = (
-                    glossary if glossary is not None else load_glossary()
+                result.review_required = (
+                    any(s.status == "needs_review" for s in result.segments)
+                    or bool(result.conflicts)
                 )
-
-                info = extract_lecture_info(
-                    full_text=full_text,
-                    segments=seg_texts,
-                    glossary=active_glossary,
-                )
-                result.extracted_information = ExtractedInformation(**info)
             except Exception as exc:
                 print(
-                    f"[WARN] Optional NLP extraction failed for {lecture_id}: {exc}"
-                )
-
-            try:
-                clip_ac = (
-                    result.acoustic_stats.model_dump()
-                    if result.acoustic_stats is not None
-                    else None
-                )
-                suspected = (
-                    result.extracted_information.suspected_term_errors
-                    if result.extracted_information is not None
-                    else []
-                )
-                any_flagged = False
-                for seg in result.segments:
-                    reasons = evaluate_segment(
-                        seg=seg.model_dump(),
-                        clip_acoustic=clip_ac,
-                        detected_language=result.detected_language,
-                        suspected_errors=suspected,
-                        thresholds=DEFAULT_THRESHOLDS,
-                    )
-                    if reasons:
-                        seg.status = "needs_review"
-                        seg.flag_reason = "; ".join(reasons)
-                        any_flagged = True
-                    else:
-                        seg.status = "accepted"
-                        seg.flag_reason = None
-                result.review_required = any_flagged
-            except Exception as exc:
-                print(
-                    f"[WARN] Optional reliability evaluation failed for {lecture_id}: {exc}"
+                    f"[WARN] Optional conflict detection failed for {lecture_id}: {exc}"
                 )
 
     except Exception as exc:
@@ -250,8 +353,9 @@ def process_file(
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "NEBULA Week 2 CLI pipeline "
-            "(Raw -> Optional Preprocess -> ASR -> Optional NLP/Reliability -> JSON)."
+            "NEBULA CLI pipeline "
+            "(Raw -> Optional Preprocess -> ASR -> Features -> "
+            "Optional NLP -> Reliability/Confidence/Conflicts -> JSON)."
         )
     )
     parser.add_argument(
@@ -274,7 +378,18 @@ def main() -> None:
     parser.add_argument(
         "--no-nlp",
         action="store_true",
-        help="Skip NLP keyword extraction, glossary matching, reliability evaluation, and segment language tagging.",
+        help="Skip NLP keyword extraction, glossary matching, and segment language tagging.",
+    )
+    parser.add_argument(
+        "--raw-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of precomputed raw JSONs for pass conflict detection.",
+    )
+    parser.add_argument(
+        "--compare-raw",
+        action="store_true",
+        help="When preprocessing is enabled, also run a raw ASR pass for conflict detection.",
     )
     parser.add_argument("--model", default="small", help="Whisper model size.")
     parser.add_argument("--device", default="cpu", help="cpu or cuda.")
@@ -376,9 +491,15 @@ def main() -> None:
             vad_filter=vad_filter,
             use_nlp=use_nlp,
             glossary=glossary,
+            raw_dir=args.raw_dir,
+            compare_raw=args.compare_raw,
+            rel_path=rel_path,
         )
 
-        save_lecture(result, db_path)
+        try:
+            save_lecture(result, db_path)
+        except Exception as exc:
+            print(f"  [WARN] SQLite save failed for {lecture_id}: {exc}")
 
         if result.status == "success":
             ok_count += 1
@@ -392,7 +513,9 @@ def main() -> None:
                 f"  [OK] lang={result.detected_language} "
                 f"(p={result.language_probability}), "
                 f"preprocessed={result.preprocessed}, "
-                f"snr={snr}, segments={len(result.segments)} -> {out_path}"
+                f"snr={snr}, segments={len(result.segments)}, "
+                f"conflicts={len(result.conflicts)}, "
+                f"review_required={result.review_required} -> {out_path}"
             )
         else:
             err_count += 1

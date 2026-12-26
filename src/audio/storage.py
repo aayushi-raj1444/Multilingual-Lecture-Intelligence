@@ -1,6 +1,7 @@
 
 import json
 import sqlite3
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -56,7 +57,7 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
 
                 start REAL NOT NULL,
                 end REAL NOT NULL,
-                text TEXT NOT NULL,
+                text TEXT,
                 audio_slice_path TEXT,
 
                 rms_volume REAL,
@@ -88,6 +89,52 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
             ON audio_segments (lecture_id, segment_index);
             """
         )
+
+        table_info = connection.execute(
+            "PRAGMA table_info(audio_segments)"
+        ).fetchall()
+        text_col = next(
+            (row for row in table_info if row["name"] == "text"),
+            None,
+        )
+        if text_col is not None and text_col["notnull"] == 1:
+            ddl_row = connection.execute(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type='table' AND name='audio_segments'"
+            ).fetchone()
+            if ddl_row is not None and ddl_row["sql"]:
+                old_sql = ddl_row["sql"]
+                renamed_sql = re.sub(
+                    r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"'\[]?audio_segments[\"'\]]?",
+                    "CREATE TABLE audio_segments_new",
+                    old_sql,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                new_sql = re.sub(
+                    r"(\btext\s+TEXT)\s+NOT\s+NULL\b",
+                    r"\1",
+                    renamed_sql,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                if renamed_sql != old_sql and new_sql != renamed_sql:
+                    col_names = [row["name"] for row in table_info]
+                    quoted_cols = ", ".join(f'"{c}"' for c in col_names)
+                    connection.execute("DROP TABLE IF EXISTS audio_segments_new")
+                    connection.execute(new_sql)
+                    connection.execute(
+                        f"INSERT INTO audio_segments_new ({quoted_cols}) "
+                        f"SELECT {quoted_cols} FROM audio_segments"
+                    )
+                    connection.execute("DROP TABLE audio_segments")
+                    connection.execute(
+                        "ALTER TABLE audio_segments_new RENAME TO audio_segments"
+                    )
+                    connection.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_segments_lecture "
+                        "ON audio_segments (lecture_id, segment_index)"
+                    )
 
         # Safely add the column to databases created before this change.
         columns = {
