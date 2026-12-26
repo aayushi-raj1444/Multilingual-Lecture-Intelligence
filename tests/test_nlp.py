@@ -72,3 +72,16 @@ def test_language_detection_cases():
     hinglish = detect_segment_language("aaj hum modulation kaise kaam karta hai dekhenge", file_language="hi", use_lingua=False)
     assert hinglish["is_code_switched"] is True
     assert hinglish["language"] == "hi-en"
+
+def test_tfidf_filters_generic_fillers_but_keeps_compound_terms():
+    from src.nlp.extract import extract_keywords_from_segments
+
+    segments = [
+        "Welcome everybody, today we are dealing with superficial concepts because they obey systems theory.",
+        "This non causal system allows us to see Fourier transform and shift invariance clearly.",
+    ]
+    kws = [item["term"] for item in extract_keywords_from_segments(segments, top_k=15)]
+
+    for noisy in ("because", "dealing", "allows", "superficial", "obey", "concepts", "non"):
+        assert noisy not in kws
+    assert any("fourier" in k or "systems theory" in k or "non causal" in k for k in kws)

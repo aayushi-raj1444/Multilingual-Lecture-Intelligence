@@ -141,3 +141,13 @@ def test_silence_has_zero_quality_score():
     metrics = calculate_acoustic_metrics(audio)
 
     assert metrics["quality_score"] == 0.0
+def test_partial_overlap_uses_available_audio_only():
+    audio = np.full(SAMPLE_RATE, 0.2, dtype=np.float32)
+
+    result = extract_segment_features(
+        audio, 0.5, 1.5, "one two three four"
+    )
+
+    assert result["acoustic_stats"].rms_volume == pytest.approx(0.2)
+    assert result["zcr"] == 0.0
+    assert result["speech_rate_wps"] == pytest.approx(8.0)

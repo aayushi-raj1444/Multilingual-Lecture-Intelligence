@@ -4,5 +4,9 @@
   "language": "en",
   "noise_level": "clean",
   "reference_text": "at a point-wise multiplication of the two and I shift one of the two functions by some variable tau and then",
-  "expected_keywords": []
-}
+"expected_keywords": [
+  "point-wise multiplication",
+  "shift",
+  "functions",
+  "variable tau"
+]}
