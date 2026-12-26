@@ -1,6 +1,7 @@
 import argparse
 import csv
 import json
+import math
 import re
 import subprocess
 import sys
@@ -10,11 +11,6 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from rapidfuzz import fuzz
 
-from src.nlp.extract import (
-    extract_keywords_corpus,
-    extract_lecture_info,
-    load_glossary,
-)
 from src.reliability.confidence import (
     compute_segment_confidence,
     enforce_null_if_unreadable,
@@ -52,6 +48,18 @@ _DEVA_ALPHA_RE = re.compile(r"[\u0900-\u0963\u0966-\u097F]")
 AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".mpeg", ".ogg", ".flac"}
 
 
+def _is_finite_num(val) -> bool:
+    """Return True for finite int/float/NumPy scalars (excluding bool, NaN, inf)."""
+    if isinstance(val, bool):
+        return False
+    if not isinstance(val, (int, float, np.integer, np.floating)):
+        return False
+    try:
+        return math.isfinite(float(val))
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 def _slice_audio_ffmpeg(
     audio_path: Path,
     start: float,
@@ -86,6 +94,90 @@ def _norm_for_span_match(text: str) -> str:
     return re.sub(r"\s+", " ", text.lower().replace("-", " ")).strip()
 
 
+def validate_segment_schema_and_types(
+    seg: dict,
+    clip_acoustic: Optional[dict] = None,
+    require_timestamps: bool = True,
+) -> List[str]:
+    """Schema, type, timestamp, and numeric bounds checks (independent of NLP extractor)."""
+    errors: List[str] = []
+
+    has_any_ts = "start" in seg or "end" in seg
+    if require_timestamps or has_any_ts:
+        start, end = seg.get("start"), seg.get("end")
+        if not _is_finite_num(start) or not _is_finite_num(end):
+            errors.append("schema_error:non_numeric_timestamps")
+        else:
+            start_f, end_f = float(start), float(end)
+            if start_f < 0.0 or end_f < 0.0:
+                errors.append(
+                    f"schema_error:negative_timestamp (start={start_f}, end={end_f})"
+                )
+            if end_f <= start_f:
+                errors.append(
+                    f"schema_error:invalid_time_range (end={end_f} <= start={start_f})"
+                )
+
+    text = seg.get("text")
+    if text is not None and not isinstance(text, str):
+        errors.append("schema_error:invalid_text_type")
+    if text is None:
+        null_reason = seg.get("null_reason")
+        if not (isinstance(null_reason, str) and null_reason.strip()):
+            errors.append("schema_error:null_text_missing_reason")
+
+    seg_ac = seg.get("acoustic_stats")
+    if seg_ac is not None and not isinstance(seg_ac, dict):
+        errors.append("schema_error:invalid_acoustic_stats_type")
+
+    ac = (
+        seg_ac
+        if isinstance(seg_ac, dict)
+        else (clip_acoustic if isinstance(clip_acoustic, dict) else {})
+    )
+
+    for key in ("rms_volume", "zcr", "speech_rate_wps"):
+        val = ac.get(key) if ac.get(key) is not None else seg.get(key)
+        if val is not None and (not _is_finite_num(val) or float(val) < 0.0):
+            errors.append(f"schema_error:invalid_{key} ({val})")
+
+    clip_val = (
+        ac.get("clipping_ratio")
+        if ac.get("clipping_ratio") is not None
+        else seg.get("clipping_ratio")
+    )
+    if clip_val is not None and (
+        not _is_finite_num(clip_val) or not (0.0 <= float(clip_val) <= 1.0)
+    ):
+        errors.append(f"schema_error:out_of_range_clipping_ratio ({clip_val})")
+
+    # estimated_snr_db is logarithmic (dB), so negative finite values are physically valid
+    snr = (
+        ac.get("estimated_snr_db")
+        if ac.get("estimated_snr_db") is not None
+        else seg.get("estimated_snr_db")
+    )
+    if snr is not None and not _is_finite_num(snr):
+        errors.append(f"schema_error:non_finite_snr_db ({snr})")
+
+    for key in ("no_speech_prob", "confidence_score"):
+        val = seg.get(key)
+        if val is not None and (
+            not _is_finite_num(val) or not (0.0 <= float(val) <= 1.0)
+        ):
+            errors.append(f"schema_error:out_of_range_{key} ({val})")
+
+    cr = seg.get("compression_ratio")
+    if cr is not None and (not _is_finite_num(cr) or float(cr) < 0.0):
+        errors.append(f"schema_error:invalid_compression_ratio ({cr})")
+
+    lp = seg.get("avg_logprob")
+    if lp is not None and (not _is_finite_num(lp) or float(lp) > 0.0):
+        errors.append(f"schema_error:invalid_avg_logprob ({lp})")
+
+    return errors
+
+
 def evaluate_segment(
     seg: dict,
     clip_acoustic: Optional[dict],
@@ -93,11 +185,20 @@ def evaluate_segment(
     suspected_errors: List[dict],
     thresholds: Dict[str, float],
 ) -> Tuple[List[str], List[dict]]:
-    """Return reliability reasons and separate terminology suggestions."""
+    """Return schema/reliability reasons and separate terminology suggestions."""
 
-    reasons: List[str] = []
+    # Signal 0: Schema, Type & Numeric Bounds Validation
+    # require_timestamps=False keeps timestamp-less unit test fixtures working,
+    # while still validating start/end whenever either key is present.
+    reasons: List[str] = validate_segment_schema_and_types(
+        seg=seg,
+        clip_acoustic=clip_acoustic,
+        require_timestamps=False,
+    )
     terminology_suggestions: List[dict] = []
-    text = str(seg.get("text") or "").strip()
+
+    raw_text = seg.get("text")
+    text = raw_text.strip() if isinstance(raw_text, str) else ""
 
     # Signal 1: Acoustic Health
     seg_ac = seg.get("acoustic_stats")
@@ -109,17 +210,23 @@ def evaluate_segment(
         rms = ac.get("rms_volume")
         clip = ac.get("clipping_ratio")
 
-        if snr is not None and snr < thresholds["min_snr_db"]:
+        if _is_finite_num(snr) and float(snr) < thresholds["min_snr_db"]:
             reasons.append(
-                f"{prefix}low_snr ({snr:.1f} dB < {thresholds['min_snr_db']:.1f})"
+                f"{prefix}low_snr ({float(snr):.1f} dB < {thresholds['min_snr_db']:.1f})"
             )
-        if rms is not None and rms < thresholds["min_rms"]:
+        if (
+            _is_finite_num(rms)
+            and 0.0 <= float(rms) < thresholds["min_rms"]
+        ):
             reasons.append(
-                f"{prefix}low_rms ({rms:.4f} < {thresholds['min_rms']:.4f})"
+                f"{prefix}low_rms ({float(rms):.4f} < {thresholds['min_rms']:.4f})"
             )
-        if clip is not None and clip > thresholds["max_clipping_ratio"]:
+        if (
+            _is_finite_num(clip)
+            and thresholds["max_clipping_ratio"] < float(clip) <= 1.0
+        ):
             reasons.append(
-                f"{prefix}clipping ({clip:.3f} > {thresholds['max_clipping_ratio']:.3f})"
+                f"{prefix}clipping ({float(clip):.3f} > {thresholds['max_clipping_ratio']:.3f})"
             )
 
     # Signal 2: Model Uncertainty & Observed Hallucination Detectors
@@ -133,63 +240,79 @@ def evaluate_segment(
         else thresholds["max_compression_ratio_en"]
     )
 
-    if avg_lp is not None and avg_lp < thresholds["min_avg_logprob"]:
+    if (
+        _is_finite_num(avg_lp)
+        and float(avg_lp) <= 0.0
+        and float(avg_lp) < thresholds["min_avg_logprob"]
+    ):
         reasons.append(
-            f"low_avg_logprob ({avg_lp:.2f} < {thresholds['min_avg_logprob']:.2f})"
+            f"low_avg_logprob ({float(avg_lp):.2f} < {thresholds['min_avg_logprob']:.2f})"
         )
-    if nsp is not None and nsp > thresholds["max_no_speech_prob"]:
+    if (
+        _is_finite_num(nsp)
+        and thresholds["max_no_speech_prob"] < float(nsp) <= 1.0
+    ):
         reasons.append(
-            f"high_no_speech_prob ({nsp:.2f} > {thresholds['max_no_speech_prob']:.2f})"
+            f"high_no_speech_prob ({float(nsp):.2f} > {thresholds['max_no_speech_prob']:.2f})"
         )
-    if cr is not None and cr > max_cr:
-        reasons.append(f"high_compression_ratio ({cr:.2f} > {max_cr:.2f})")
+    if _is_finite_num(cr) and float(cr) > max_cr:
+        reasons.append(f"high_compression_ratio ({float(cr):.2f} > {max_cr:.2f})")
 
-    if _GARBAGE_SCRIPT_RE.search(text):
-        reasons.append("foreign_script_hallucination")
-    if _LOOP_ARTIFACT_RE.search(text):
-        reasons.append("repetition_loop_artifact")
+    if text:
+        if _GARBAGE_SCRIPT_RE.search(text):
+            reasons.append("foreign_script_hallucination")
+        if _LOOP_ARTIFACT_RE.search(text):
+            reasons.append("repetition_loop_artifact")
 
-    if detected_language == "hi":
-        if _TRIPLE_CLUSTER_RE.search(text) and (avg_lp is None or avg_lp < -0.55):
-            reasons.append("garbled_indic_cluster")
+        if detected_language == "hi":
+            if _TRIPLE_CLUSTER_RE.search(text) and (
+                not _is_finite_num(avg_lp) or float(avg_lp) < -0.55
+            ):
+                reasons.append("garbled_indic_cluster")
 
-        alpha_chars = _ALPHA_RE.findall(text)
-        deva_chars = _DEVA_ALPHA_RE.findall(text)
+            alpha_chars = _ALPHA_RE.findall(text)
+            deva_chars = _DEVA_ALPHA_RE.findall(text)
 
-        if len(text.split()) >= 5 and len(alpha_chars) >= 15:
-            deva_ratio = len(deva_chars) / len(alpha_chars)
-            if deva_ratio < 0.15:
-                reasons.append(
-                    f"script_or_translation_drift (deva={deva_ratio:.0%})"
-                )
+            if len(text.split()) >= 5 and len(alpha_chars) >= 15:
+                deva_ratio = len(deva_chars) / len(alpha_chars)
+                if deva_ratio < 0.15:
+                    reasons.append(
+                        f"script_or_translation_drift (deva={deva_ratio:.0%})"
+                    )
 
     # Signal 3: Domain Vocabulary Validation
-    # Suggestions are stored separately from acoustic/model reliability reasons.
-    text_norm = _norm_for_span_match(text)
+    # Suggestions are stored separately from acoustic/model/schema reliability reasons.
+    if text:
+        text_norm = _norm_for_span_match(text)
+        for err in suspected_errors or []:
+            if not isinstance(err, dict):
+                continue
+            raw = str(err.get("raw", "")).strip()
+            suggested = str(err.get("suggested_term", "")).strip()
+            raw_score = err.get("score", 0.0)
+            score = float(raw_score) if _is_finite_num(raw_score) else 0.0
 
-    for err in suspected_errors:
-        raw = str(err.get("raw", "")).strip()
-        suggested = str(err.get("suggested_term", "")).strip()
-        score = float(err.get("score", 0.0))
+            if not raw:
+                continue
 
-        if not raw:
-            continue
+            raw_norm = _norm_for_span_match(raw)
+            if not raw_norm:
+                continue
 
-        raw_norm = _norm_for_span_match(raw)
-        pat = re.compile(
-            rf"(?<![\w\u0900-\u0963\u0966-\u097F])"
-            rf"{re.escape(raw_norm)}"
-            rf"(?![\w\u0900-\u0963\u0966-\u097F])"
-        )
+            pat = re.compile(
+                rf"(?<![\w\u0900-\u0963\u0966-\u097F])"
+                rf"{re.escape(raw_norm)}"
+                rf"(?![\w\u0900-\u0963\u0966-\u097F])"
+            )
 
-        if pat.search(text_norm):
-            terminology_suggestions.append({
-                "raw": raw,
-                "suggested_term": suggested,
-                "score": score,
-                "match_type": err.get("match_type"),
-                "category": err.get("category"),
-            })
+            if pat.search(text_norm):
+                terminology_suggestions.append({
+                    "raw": raw,
+                    "suggested_term": suggested,
+                    "score": score,
+                    "match_type": err.get("match_type"),
+                    "category": err.get("category"),
+                })
 
     return reasons, terminology_suggestions
 
@@ -316,9 +439,13 @@ def evaluate_lecture_output(
     result: LectureOutput,
     glossary_path: Optional[Path] = None,
     thresholds: Optional[Dict[str, float]] = None,
-    run_nlp: bool = True,
+    run_nlp: bool = False,
+    pass_agreement_map: Optional[Dict[int, float]] = None,
 ) -> LectureOutput:
-    """Run NLP extraction when requested, then evaluate segment reliability."""
+    """Validate segments and compute confidence scores independently of the NLP extractor.
+
+    Pass run_nlp=True only if the caller explicitly wants a lazy import of src.nlp.extract.
+    """
 
     if result.status != "success":
         return result
@@ -330,27 +457,31 @@ def evaluate_lecture_output(
     active_thresholds = dict(thresholds or DEFAULT_THRESHOLDS)
 
     if run_nlp:
+        from src.nlp.extract import extract_lecture_info, load_glossary
+
         segment_texts = [segment.text for segment in result.segments if segment.text]
         full_text = " ".join(segment_texts)
-
         glossary = (
             load_glossary(glossary_path)
             if glossary_path is not None
             else load_glossary()
         )
-
         extracted = extract_lecture_info(
             full_text=full_text,
             segments=segment_texts,
             glossary=glossary,
         )
-
         result.extracted_information = ExtractedInformation.model_validate(
             extracted
         )
 
     suspected_errors = (
         result.extracted_information.suspected_term_errors
+        if result.extracted_information is not None
+        else []
+    )
+    glossary_matches = (
+        result.extracted_information.glossary_matches
         if result.extracted_information is not None
         else []
     )
@@ -361,7 +492,52 @@ def evaluate_lecture_output(
         else None
     )
 
-    for segment in result.segments:
+    for seg_idx, segment in enumerate(result.segments):
+        seg_dict = segment.model_dump()
+        seg_ac = seg_dict.get("acoustic_stats")
+        ac = seg_ac if isinstance(seg_ac, dict) else clip_acoustic
+        rms_val = ac.get("rms_volume") if isinstance(ac, dict) else None
+        pass_agreement = (
+            pass_agreement_map.get(seg_idx) if pass_agreement_map else None
+        )
+
+        # 1. Enforce null + explicit reason on empty/silent/unreadable segments
+        raw_text = seg_dict.get("text")
+        if raw_text is None or isinstance(raw_text, str):
+            null_res = enforce_null_if_unreadable(
+                text=raw_text,
+                no_speech_prob=seg_dict.get("no_speech_prob"),
+                avg_logprob=seg_dict.get("avg_logprob"),
+                rms_volume=rms_val,
+            )
+            if null_res["null_reason"] is not None:
+                segment.text = None
+                segment.null_reason = null_res["null_reason"]
+                segment.terminology_suggestions = []
+                segment.status = "needs_review"
+
+                schema_errors = validate_segment_schema_and_types(
+                    segment.model_dump(),
+                    clip_acoustic=clip_acoustic,
+                    require_timestamps=True,
+                )
+                segment.flag_reason = "; ".join(
+                    schema_errors + [null_res["null_reason"]]
+                )
+
+                conf = compute_segment_confidence(
+                    avg_logprob=segment.avg_logprob,
+                    no_speech_prob=segment.no_speech_prob,
+                    acoustic_stats=ac,
+                    matched_terms=0,
+                    suspected_errors=0,
+                    pass_agreement=pass_agreement,
+                )
+                segment.confidence_score = conf["confidence_score"]
+                segment.confidence_breakdown = conf["components"]
+                continue
+
+        segment.null_reason = None
         reasons, term_suggestions = evaluate_segment(
             seg=segment.model_dump(),
             clip_acoustic=clip_acoustic,
@@ -369,8 +545,31 @@ def evaluate_lecture_output(
             suspected_errors=suspected_errors,
             thresholds=active_thresholds,
         )
-
         segment.terminology_suggestions = term_suggestions
+
+        # 2. Compute explainable per-segment confidence (separate from validation)
+        text_norm = (
+            _norm_for_span_match(segment.text)
+            if isinstance(segment.text, str)
+            else ""
+        )
+        seg_matched_count = sum(
+            1
+            for term in glossary_matches
+            if isinstance(term, str)
+            and _norm_for_span_match(term)
+            and _norm_for_span_match(term) in text_norm
+        )
+        conf = compute_segment_confidence(
+            avg_logprob=segment.avg_logprob,
+            no_speech_prob=segment.no_speech_prob,
+            acoustic_stats=ac,
+            matched_terms=seg_matched_count,
+            suspected_errors=len(term_suggestions),
+            pass_agreement=pass_agreement,
+        )
+        segment.confidence_score = conf["confidence_score"]
+        segment.confidence_breakdown = conf["components"]
 
         if reasons or term_suggestions:
             segment.status = "needs_review"
@@ -402,6 +601,11 @@ def main() -> None:
         default=Path("outputs/review_queue.json"),
     )
     parser.add_argument("--glossary", type=Path, default=Path("data/glossary.json"))
+    parser.add_argument(
+        "--auto-extract",
+        action="store_true",
+        help="Lazy-import src.nlp.extract to populate extracted_information when empty.",
+    )
     parser.add_argument(
         "--eval-csv",
         type=Path,
@@ -495,12 +699,25 @@ def main() -> None:
         )
         return
 
-    glossary = load_glossary(args.glossary)
-    kw_map = extract_keywords_corpus(
-        [rec for _, _, rec in loaded],
-        top_k=10,
-        mode="auto",
-    )
+    # Lazy-import NLP extractor only when explicitly requested via --auto-extract
+    extract_lecture_info = None
+    glossary = None
+    kw_map: Dict[str, List[str]] = {}
+
+    if args.auto_extract:
+        from src.nlp.extract import (
+            extract_keywords_corpus,
+            extract_lecture_info as _extract_lecture_info,
+            load_glossary,
+        )
+
+        extract_lecture_info = _extract_lecture_info
+        glossary = load_glossary(args.glossary)
+        kw_map = extract_keywords_corpus(
+            [rec for _, _, rec in loaded],
+            top_k=10,
+            mode="auto",
+        )
 
     audio_index = _index_audio_files(args.audio_dirs) if args.two_pass else {}
     pass2_model = None
@@ -529,7 +746,9 @@ def main() -> None:
         ext = data.get("extracted_information") or {}
 
         if (
-            not ext.get("keywords")
+            args.auto_extract
+            and extract_lecture_info is not None
+            and not ext.get("keywords")
             and not ext.get("glossary_matches")
             and not ext.get("suspected_term_errors")
         ):
@@ -554,49 +773,60 @@ def main() -> None:
             total_segs += 1
             seg_ac = seg.get("acoustic_stats")
             ac = seg_ac if isinstance(seg_ac, dict) else clip_ac
-            rms_val = ac.get("rms_volume") if isinstance(ac, dict) else None
+            ac_dict = ac if isinstance(ac, dict) else None
+            rms_val = ac_dict.get("rms_volume") if ac_dict else None
 
             # 1. Enforce null + explicit reason on empty/silent/unreadable segments
-            null_res = enforce_null_if_unreadable(
-                text=seg.get("text"),
-                no_speech_prob=seg.get("no_speech_prob"),
-                avg_logprob=seg.get("avg_logprob"),
-                rms_volume=rms_val,
-            )
-            if null_res["null_reason"] is not None:
-                seg["text"] = None
-                seg["null_reason"] = null_res["null_reason"]
-                seg["status"] = "needs_review"
-                seg["flag_reason"] = null_res["null_reason"]
-                seg["terminology_suggestions"] = []
-
-                conf = compute_segment_confidence(
-                    avg_logprob=seg.get("avg_logprob"),
+            raw_text = seg.get("text")
+            if raw_text is None or isinstance(raw_text, str):
+                null_res = enforce_null_if_unreadable(
+                    text=raw_text,
                     no_speech_prob=seg.get("no_speech_prob"),
-                    acoustic_stats=ac,
-                    matched_terms=0,
-                    suspected_errors=0,
-                    pass_agreement=None,
+                    avg_logprob=seg.get("avg_logprob"),
+                    rms_volume=rms_val,
                 )
-                seg["confidence_score"] = conf["confidence_score"]
-                seg["confidence_breakdown"] = conf["components"]
+                if null_res["null_reason"] is not None:
+                    seg["text"] = None
+                    seg["null_reason"] = null_res["null_reason"]
+                    seg["status"] = "needs_review"
+                    seg["terminology_suggestions"] = []
 
-                flagged_in_file += 1
-                total_flagged += 1
-                review_queue.append({
-                    "lecture_id": lid,
-                    "audio_file": data.get("audio_file"),
-                    "detected_language": lang,
-                    "segment_index": seg_idx,
-                    "start": seg.get("start"),
-                    "end": seg.get("end"),
-                    "text": None,
-                    "null_reason": seg["null_reason"],
-                    "confidence_score": seg["confidence_score"],
-                    "flag_reason": seg["flag_reason"],
-                    "terminology_suggestions": [],
-                })
-                continue
+                    schema_errors = validate_segment_schema_and_types(
+                        seg=seg,
+                        clip_acoustic=clip_ac,
+                        require_timestamps=True,
+                    )
+                    seg["flag_reason"] = "; ".join(
+                        schema_errors + [null_res["null_reason"]]
+                    )
+
+                    conf = compute_segment_confidence(
+                        avg_logprob=seg.get("avg_logprob"),
+                        no_speech_prob=seg.get("no_speech_prob"),
+                        acoustic_stats=ac_dict,
+                        matched_terms=0,
+                        suspected_errors=0,
+                        pass_agreement=None,
+                    )
+                    seg["confidence_score"] = conf["confidence_score"]
+                    seg["confidence_breakdown"] = conf["components"]
+
+                    flagged_in_file += 1
+                    total_flagged += 1
+                    review_queue.append({
+                        "lecture_id": lid,
+                        "audio_file": data.get("audio_file"),
+                        "detected_language": lang,
+                        "segment_index": seg_idx,
+                        "start": seg.get("start"),
+                        "end": seg.get("end"),
+                        "text": None,
+                        "null_reason": seg["null_reason"],
+                        "confidence_score": seg["confidence_score"],
+                        "flag_reason": seg["flag_reason"],
+                        "terminology_suggestions": [],
+                    })
+                    continue
 
             seg["null_reason"] = None
             reasons, term_suggestions = evaluate_segment(
@@ -635,15 +865,22 @@ def main() -> None:
                     reasons.append(p2_reason)
 
             # 2. Compute explainable per-segment confidence (separate from validation)
-            text_norm = _norm_for_span_match(str(seg.get("text") or ""))
+            text_norm = (
+                _norm_for_span_match(seg["text"])
+                if isinstance(seg.get("text"), str)
+                else ""
+            )
             seg_matched_count = sum(
-                1 for term in glossary_matches
-                if _norm_for_span_match(str(term)) in text_norm
+                1
+                for term in glossary_matches
+                if isinstance(term, str)
+                and _norm_for_span_match(term)
+                and _norm_for_span_match(term) in text_norm
             )
             conf = compute_segment_confidence(
                 avg_logprob=seg.get("avg_logprob"),
                 no_speech_prob=seg.get("no_speech_prob"),
-                acoustic_stats=ac,
+                acoustic_stats=ac_dict,
                 matched_terms=seg_matched_count,
                 suspected_errors=len(term_suggestions),
                 pass_agreement=(p2_sim / 100.0) if p2_sim is not None else None,

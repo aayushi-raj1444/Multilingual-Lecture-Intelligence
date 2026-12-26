@@ -14,41 +14,45 @@ class AcousticStats(BaseModel):
         description="Provisional normalized acoustic quality score (0-100)",
     )
 
+
 class Segment(BaseModel):
     """Single timestamped speech segment from faster-whisper."""
     start: float = Field(..., ge=0.0, description="Segment start time in seconds")
     end: float = Field(..., ge=0.0, description="Segment end time in seconds")
-    text: str = Field(..., description="Transcribed text")
+    text: Optional[str] = Field(
+        default=None,
+        description="Transcribed text, or null if unreadable/silent",
+    )
 
-    # Whisper metadata (used later by the Week 3 Reliability Engine)
+    # Whisper metadata (used by the Reliability Engine)
     avg_logprob: Optional[float] = None
     no_speech_prob: Optional[float] = None
     compression_ratio: Optional[float] = None
 
-    # Reliability fields (defaults for Week 1; populated in Week 3)
+    # Reliability fields
     status: Literal["pending", "accepted", "needs_review"] = "pending"
     flag_reason: Optional[str] = None
-    text: Optional[str] = Field(default=None, description="Transcribed text, or null if unreadable/silent")
+    terminology_suggestions: List[dict] = Field(default_factory=list)
     null_reason: Optional[str] = None
     confidence_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     confidence_breakdown: Optional[dict] = None
-    # Week 2 per-segment acoustic & language fields (all optional)
+
+    # Per-segment acoustic & language fields (all optional)
     acoustic_stats: Optional[AcousticStats] = None
     audio_slice_path: Optional[str] = None
     zcr: Optional[float] = None
     speech_rate_wps: Optional[float] = None
     language: Optional[str] = None
     is_code_switched: Optional[bool] = None
-    text: Optional[str] = Field(default=None, description="Transcribed text, or null if unreadable/silent")
-
 
 
 class ExtractedInformation(BaseModel):
-    """Populated in Week 2 by the technical extraction module."""
+    """Populated by the technical extraction module."""
     topic: Optional[str] = None
     keywords: List[str] = Field(default_factory=list)
     glossary_matches: List[str] = Field(default_factory=list)
     suspected_term_errors: List[dict] = Field(default_factory=list)
+
 
 class ModelMetadata(BaseModel):
     """Whisper inference settings and clip metadata for reproducibility."""
@@ -59,6 +63,27 @@ class ModelMetadata(BaseModel):
     vad_filter: bool
     language_mode: str = "auto"
     duration_sec: Optional[float] = None
+
+
+class ConflictRecord(BaseModel):
+    """Structured disagreement between passes or glossary vs. raw text."""
+    conflict_type: Literal[
+        "raw_vs_preprocessed",
+        "glossary_match_vs_suspected_error",
+        "suspected_term_vs_glossary",
+    ]
+    severity: Literal["low", "medium", "high"] = "medium"
+    left_source: str
+    left_value: Optional[str] = None
+    right_source: str
+    right_value: Optional[str] = None
+    explanation: str
+    source_text: Optional[str] = None
+    segment_index: Optional[int] = None
+    start: Optional[float] = None
+    end: Optional[float] = None
+    similarity: Optional[float] = None
+
 
 class LectureOutput(BaseModel):
     """Top-level v1 JSON contract for NEBULA."""
@@ -77,5 +102,6 @@ class LectureOutput(BaseModel):
         default_factory=ExtractedInformation
     )
     review_required: bool = False
+    conflicts: List[ConflictRecord] = Field(default_factory=list)
     status: Literal["success", "error"] = "success"
     error: Optional[str] = None
