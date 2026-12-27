@@ -27,7 +27,7 @@ SUPPORTED_AUDIO_TYPES = [
 ]
 
 st.set_page_config(
-    page_title="Multilingual Lecture Intelligence â€” NEBULA",
+    page_title="Multilingual Lecture Intelligence GÇö NEBULA",
     layout="wide",
 )
 
@@ -129,7 +129,7 @@ def _run_pipeline_on_uploaded_audio(
 
 # --- Header ---
 st.title("Multilingual Lecture Intelligence")
-st.subheader("NEBULA â€” Human-in-the-Loop Verification UI")
+st.subheader("NEBULA GÇö Human-in-the-Loop Verification UI")
 st.caption(
     "Upload a lecture audio file or load a processed JSON to inspect confidence separately "
     "from validation, compare conflicts side by side, edit/approve segments, and export Final Verified JSON."
@@ -169,7 +169,7 @@ with st.sidebar:
             help="Uncheck for faster raw transcription.",
         )
         compare_raw = st.checkbox(
-            "Compare Raw vs. Preprocessed (2Ã— slower)",
+            "Compare Raw vs. Preprocessed (2+ù slower)",
             value=False,
             help="Runs Whisper twice to detect two-pass conflicts.",
         )
@@ -250,8 +250,8 @@ accepted_count = sum(1 for s in segments if s.get("status") == "accepted")
 
 # --- Top Summary Metrics ---
 m1, m2, m3, m4, m5 = st.columns(5)
-m1.metric("Lecture ID", data.get("lecture_id", "â€”"))
-m2.metric("Language", str(data.get("detected_language") or "â€”").upper())
+m1.metric("Lecture ID", data.get("lecture_id", "GÇö"))
+m2.metric("Language", str(data.get("detected_language") or "GÇö").upper())
 m3.metric("Auto/Verified Accepted", f"{accepted_count}/{len(segments)}")
 m4.metric("Pending Review", len(flagged_indices))
 m5.metric("Conflicts", len(conflicts))
@@ -285,7 +285,7 @@ with tab_review:
         is_approved = status == "accepted" and idx not in editing_indices
 
         with st.container(border=True):
-            st.subheader(f"Segment #{idx + 1}  [{start:.2f}s â€“ {end:.2f}s]")
+            st.subheader(f"Segment #{idx + 1}  [{start:.2f}s GÇô {end:.2f}s]")
 
             # Display Confidence SEPARATELY from Validation Status
             col_conf, col_val = st.columns(2)
@@ -311,7 +311,7 @@ with tab_review:
                     st.write("Terminology Suggestions:")
                     for sug in seg["terminology_suggestions"]:
                         st.caption(
-                            f"â€¢ `{sug.get('raw')}` â†’ **{sug.get('suggested_term')}** "
+                            f"GÇó `{sug.get('raw')}` GåÆ **{sug.get('suggested_term')}** "
                             f"(score: {sug.get('score')})"
                         )
 
@@ -384,13 +384,13 @@ with tab_conflicts:
             c_start = conflict.get("start")
             c_end = conflict.get("end")
             ts_label = (
-                f"[{c_start:.2f}s â€“ {c_end:.2f}s]"
+                f"[{c_start:.2f}s GÇô {c_end:.2f}s]"
                 if c_start is not None and c_end is not None
                 else "[timestamp N/A]"
             )
             with st.container(border=True):
                 st.markdown(
-                    f"**Conflict #{c_idx}** â€” `{conflict.get('conflict_type')}` "
+                    f"**Conflict #{c_idx}** GÇö `{conflict.get('conflict_type')}` "
                     f"| Severity: **{str(conflict.get('severity', 'medium')).upper()}** "
                     f"| {ts_label}"
                 )

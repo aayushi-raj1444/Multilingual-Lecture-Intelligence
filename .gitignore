@@ -11,3 +11,5 @@ outputs/**/*.json
 *.db
 *.sqlite
 *.sqlite3
+
+temp/audio_slices/
