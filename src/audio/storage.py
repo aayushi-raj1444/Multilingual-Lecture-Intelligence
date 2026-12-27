@@ -90,20 +90,25 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
             """
         )
 
+        # Migrate older databases where text was NOT NULL.
         table_info = connection.execute(
             "PRAGMA table_info(audio_segments)"
         ).fetchall()
+
         text_col = next(
             (row for row in table_info if row["name"] == "text"),
             None,
         )
+
         if text_col is not None and text_col["notnull"] == 1:
             ddl_row = connection.execute(
                 "SELECT sql FROM sqlite_master "
                 "WHERE type='table' AND name='audio_segments'"
             ).fetchone()
+
             if ddl_row is not None and ddl_row["sql"]:
                 old_sql = ddl_row["sql"]
+
                 renamed_sql = re.sub(
                     r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"'\[]?audio_segments[\"'\]]?",
                     "CREATE TABLE audio_segments_new",
@@ -111,6 +116,7 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
                     count=1,
                     flags=re.IGNORECASE,
                 )
+
                 new_sql = re.sub(
                     r"(\btext\s+TEXT)\s+NOT\s+NULL\b",
                     r"\1",
@@ -118,25 +124,34 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
                     count=1,
                     flags=re.IGNORECASE,
                 )
+
                 if renamed_sql != old_sql and new_sql != renamed_sql:
                     col_names = [row["name"] for row in table_info]
                     quoted_cols = ", ".join(f'"{c}"' for c in col_names)
-                    connection.execute("DROP TABLE IF EXISTS audio_segments_new")
+
+                    connection.execute(
+                        "DROP TABLE IF EXISTS audio_segments_new"
+                    )
                     connection.execute(new_sql)
+
                     connection.execute(
                         f"INSERT INTO audio_segments_new ({quoted_cols}) "
                         f"SELECT {quoted_cols} FROM audio_segments"
                     )
+
                     connection.execute("DROP TABLE audio_segments")
+
                     connection.execute(
-                        "ALTER TABLE audio_segments_new RENAME TO audio_segments"
+                        "ALTER TABLE audio_segments_new "
+                        "RENAME TO audio_segments"
                     )
+
                     connection.execute(
                         "CREATE INDEX IF NOT EXISTS idx_segments_lecture "
                         "ON audio_segments (lecture_id, segment_index)"
                     )
 
-        # Safely add the column to databases created before this change.
+        # Safely add missing columns to older databases.
         columns = {
             row["name"]
             for row in connection.execute(
@@ -149,6 +164,14 @@ def initialize_database(db_path: Union[str, Path] = DEFAULT_DB_PATH) -> None:
                 """
                 ALTER TABLE audio_segments
                 ADD COLUMN terminology_suggestions TEXT NOT NULL DEFAULT '[]'
+                """
+            )
+
+        if "audio_slice_path" not in columns:
+            connection.execute(
+                """
+                ALTER TABLE audio_segments
+                ADD COLUMN audio_slice_path TEXT
                 """
             )
 
@@ -218,8 +241,9 @@ def save_lecture(
 
         for index, segment in enumerate(result.segments):
             stats = segment.acoustic_stats
-
-            suggestions = getattr(segment, "terminology_suggestions", []) or []
+            suggestions = getattr(
+                segment, "terminology_suggestions", []
+            ) or []
 
             segment_rows.append(
                 (
@@ -231,19 +255,15 @@ def save_lecture(
                     str(segment.audio_slice_path)
                     if segment.audio_slice_path
                     else None,
-
                     stats.rms_volume if stats else None,
                     stats.estimated_snr_db if stats else None,
                     stats.clipping_ratio if stats else None,
                     stats.quality_score if stats else None,
-
                     segment.zcr,
                     segment.speech_rate_wps,
-
                     segment.avg_logprob,
                     segment.no_speech_prob,
                     segment.compression_ratio,
-
                     segment.status,
                     segment.flag_reason,
                     json.dumps(suggestions, ensure_ascii=False),

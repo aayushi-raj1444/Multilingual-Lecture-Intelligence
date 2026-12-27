@@ -40,7 +40,7 @@ def make_lecture():
                     rms_volume=0.12,
                     estimated_snr_db=18.5,
                     clipping_ratio=0.001,
-                    quality_score=85.0,
+                    quality_score=0.85,
                 ),
                 audio_slice_path="temp/audio_slices/lecture_01/segment_000.wav",
                 zcr=0.04,
@@ -90,7 +90,7 @@ def test_save_and_retrieve_lecture_segments(tmp_path):
     assert len(segments) == 2
     assert segments[0]["text"] == "Medical engineering lecture."
     assert segments[0]["status"] == "accepted"
-    assert segments[0]["quality_score"] == 85.0
+    assert segments[0]["quality_score"] == 0.85
     assert segments[1]["audio_slice_path"] is None
 
 
