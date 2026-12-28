@@ -17,8 +17,10 @@ Edge-case verification log following the **expected-results-first** Buddy Check 
 | Member B (Aayushi) | 2026-12-28 | src/audio/storage.py | Persist LectureOutput with text=None segment, null_reason, confidence_breakdown, and conflicts | Inserts without IntegrityError; stores NULL text and all 2 segments | Saved cleanly; tables=['lectures', 'audio_segments', 'sqlite_sequence'], segs=2, null_text_segs=1 | PASS |
 | Member B (Aayushi) | 2026-12-28 | src/db/storage.py | Module import & public API verification | Imports cleanly and exposes DB persistence helpers | Imported src.db.storage OK; exported functions=['_initialize_database', 'get_audio_slice_path', 'get_conflict_segments', 'get_lectures', 'get_review_segments', 'get_segment_evidence', 'get_segments', 'initialize_database', 'save_lecture', 'save_segment_evidence', 'update_segment_review'] | PASS |
 
-## Member A Buddy Check (Pending ? Testing Member B's Modules)
+## Member A Buddy Check (Testing Member B's Modules)
 
 | Checker | Date | Module | Input / Edge Case | Expected Result | Actual Result | Fix / Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Member A (Riya) | Pending | `src/reliability/check.py` / `confidence.py` / `conflicts.py` | *To be filled by Member A* | ? | ? | Pending |
+| Member A (Riya) | 2026-12-28 | `src/reliability/check.py` | Corrupted/malformed segment dict (`start='oops'`, `end=-1`, `text=123`, `avg_logprob='bad'`) | Returns schema errors without crashing | `['schema_error:non_numeric_timestamps', 'schema_error:invalid_text_type', 'schema_error:invalid_avg_logprob (bad)']` | PASS |
+| Member A (Riya) | 2026-12-28 | `src/reliability/confidence.py` | Whitespace text + `no_speech_prob=0.98`, `avg_logprob=-2.5`, `acoustic_stats={'snr_db': None, 'clipping_ratio': 0.0, 'quality_score': 0.0}` | Enforces `text=None` + `null_reason`; computes low confidence band | `enforce_null_if_unreadable` -> `{'text': None, 'null_reason': 'empty_transcript'}`; `confidence_score=0.3165` (`low`), `input_quality=1.0` | NOTE: `input_quality` scored `1.0` despite `quality_score=0.0` (check `score_input_quality` key/attr mapping); caller uses kwargs rather than segment dict |
+| Member A (Riya) | 2026-12-28 | `src/reliability/conflicts.py` | Conflicting passes (`gradient descent` vs `gradient ascent`) via `detect_all_conflicts` | Flags high-severity conflict and preserves both pass values & similarity | `raw_vs_preprocessed`, `severity='high'`, `similarity=63.83`, both texts preserved | PASS |
