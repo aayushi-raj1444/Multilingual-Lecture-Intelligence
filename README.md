@@ -291,3 +291,22 @@ python -m src.eval.evaluate --labels-dir data/labels --pred-dir outputs/w2_prepr
 
 # 4. Run full automated test suite (57 tests)
 python -m pytest -v
+
+## Week 3 Reliability, SQLite & Streamlit Review UI
+
+- **Reliability & Confidence Docs:** See [`docs/reliability_rules.md`](docs/reliability_rules.md) for the full validation rules list, confidence score formula, and high-confidence wrong-output test results.
+- **Formal Buddy Check Log:** See [`CHECKS.md`](CHECKS.md) for edge-case verification results across audio features, slicing, SQLite storage, and reliability modules.
+- **Human-in-the-Loop UI (`app/streamlit_app.py`):** Loads processed lectures from JSON or SQLite (`src/db/storage.py` / `src/audio/storage.py`), displays confidence separately from validation status, plays exact `[start, end]` audio slices (`src/audio/slicer.py`), shows raw-vs-preprocessed and glossary conflicts side by side, and exports **Final Verified JSON**.
+
+### Week 3 Run & Verification Commands
+
+```powershell
+# 1. Run full pipeline with multi-pass raw-vs-preprocessed conflict detection
+python pipeline.py --input data/raw/en/lecture_01.wav --output-dir outputs/demo --compare-raw
+
+# 2. Launch the Streamlit Human-in-the-Loop Review App
+streamlit run app/streamlit_app.py
+
+# 3. Run the complete test suite (83 tests)
+python -m pytest -v
+```
