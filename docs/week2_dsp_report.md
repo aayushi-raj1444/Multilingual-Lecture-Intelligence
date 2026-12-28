@@ -74,3 +74,47 @@ The conditional SNR gate is implemented and operational, and the 20-clip ASR ben
 The isolated 80 Hz HPF evaluation across all five noisy English recordings showed slightly worse aggregate WER and CER with filtering. Therefore, HPF remains disabled in the main preprocessing pipeline.
 
 The next focus is validating the SNR estimator and proceeding with the Week 3 reliability and human-in-the-loop implementation tasks.
+
+## 32-Clip Raw vs Conditional Preprocessing Benchmark
+**Date:** 2026-12-28
+
+### Dataset
+- Total recordings: 32
+- Clean English: 22
+- Noisy English: 5
+- Clean Hindi: 5
+- All 32 recordings had matching labels and successful evaluation status.
+
+### Results
+
+| Group | n | Raw WER | Conditional WER | WER change | Raw CER | Conditional CER | CER change |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| English clean | 22 | 1.14% | 0.95% | -0.19 pp | 0.61% | 0.56% | -0.05 pp |
+| English noisy | 5 | 2.37% | 2.03% | -0.34 pp | 1.95% | 1.79% | -0.16 pp |
+| Hindi clean | 5 | 71.98% | 76.94% | +4.96 pp | 41.80% | 55.24% | +13.45 pp |
+| Overall | 32 | 12.40% | 12.99% | +0.59 pp | 7.26% | 9.30% | +2.04 pp |
+
+### Paired recording comparison
+- Conditional WER improved: 5 recordings.
+- Conditional WER worsened: 2 recordings.
+- No WER change: 25 recordings.
+- All 32 recordings matched between raw and conditional reports.
+
+### Interpretation and tradeoffs
+The conditional path produced small improvements for English clean and English noisy recordings, but degraded Hindi results. Overall WER and CER increased because of the Hindi regression.
+
+The SNR gate threshold was 10 dB. All 32 recordings were above the threshold, so spectral denoising was skipped for every recording. This benchmark therefore evaluates the conditional preprocessing path, including its normalization and VAD behavior, and does not establish the effectiveness of spectral denoising.
+
+The current recommendation is to retain the English results as evidence of a modest improvement, avoid applying the same preprocessing settings indiscriminately to Hindi, and preserve raw Hindi processing as the current fallback. Hindi-specific VAD/timing behavior remains a limitation for future investigation.
+
+### Reproducibility
+Raw evaluation:
+`outputs/eval_raw_32.csv`
+
+Conditional evaluation:
+`outputs/eval_conditional_32.csv`
+
+Conditional predictions were mapped to label filename stems in:
+`outputs/conditional_denoised_32_eval/`
+
+Evaluation status: 32/32 successful; 0 missing or failed predictions.

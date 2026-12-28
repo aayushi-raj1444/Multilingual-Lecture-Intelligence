@@ -37,7 +37,9 @@ def score_speech_presence(no_speech_prob: Optional[float]) -> float:
 
 
 def score_input_quality(acoustic_stats: Optional[Any]) -> float:
-    """Convert Member A's AcousticStats (dict or model) into a [0.0, 1.0] quality score."""
+    """Match preprocessing acoustic quality scoring, normalized to [0, 1]."""
+    import math
+
     if acoustic_stats is None:
         return 0.5
 
@@ -46,24 +48,67 @@ def score_input_quality(acoustic_stats: Optional[Any]) -> float:
         if isinstance(acoustic_stats, dict)
         else lambda k, d=None: getattr(acoustic_stats, k, d)
     )
-    snr = get("estimated_snr_db")
-    rms = get("rms_volume")
-    clipping = get("clipping_ratio")
 
-    sub_scores = []
+    def valid_number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        value = float(value)
+        return value if math.isfinite(value) else None
+
+    snr = valid_number(get("estimated_snr_db"))
+    rms = valid_number(get("rms_volume"))
+    clipping = valid_number(get("clipping_ratio"))
+
+    scores = []
+
     if snr is not None:
-        # 7.0 dB matches the provisional low-SNR cutoff; 20.0+ dB is clean
-        sub_scores.append(_clamp((snr - 5.0) / 15.0))
+        scores.append(_clamp(snr / 30.0))
+
     if rms is not None:
-        # Very faint audio (< 0.005) scores low; >= 0.05 scores 1.0
-        sub_scores.append(_clamp(rms / 0.05))
+        if rms <= 0.005 or rms >= 0.8:
+            rms_score = 0.0
+        elif rms < 0.05:
+            rms_score = (rms - 0.005) / 0.045
+        elif rms <= 0.20:
+            rms_score = 1.0
+        else:
+            rms_score = (0.8 - rms) / 0.6
+        scores.append(_clamp(rms_score))
+
     if clipping is not None:
-        # Any clipping above 5% (0.05) drops the clipping sub-score to 0
-        sub_scores.append(_clamp(1.0 - (clipping / 0.05)))
+        scores.append(_clamp(1.0 - clipping / 0.01))
 
-    return sum(sub_scores) / len(sub_scores) if sub_scores else 0.5
+    if rms is not None and rms <= 0.005:
+        return 0.0
 
+    if not scores:
+        return 0.5
 
+    # Match preprocessing weights: SNR 50%, RMS 25%, clipping 25%.
+    # When SNR is unavailable, average the available RMS/clipping scores.
+    if snr is None:
+        return round(sum(scores) / len(scores), 4)
+
+    snr_score = scores[0]
+    rms_score = scores[1] if rms is not None else None
+    clipping_score = (
+        scores[-1] if clipping is not None else None
+    )
+
+    if rms_score is None or clipping_score is None:
+        available = [snr_score]
+        if rms_score is not None:
+            available.append(rms_score)
+        if clipping_score is not None:
+            available.append(clipping_score)
+        return round(sum(available) / len(available), 4)
+
+    return round(
+        0.50 * snr_score
+        + 0.25 * rms_score
+        + 0.25 * clipping_score,
+        4,
+    )
 def score_glossary_match(
     matched_terms: int = 0,
     suspected_errors: int = 0,
