@@ -45,8 +45,14 @@ def extract_hypothesis(pred_path: Path) -> tuple[Optional[str], str]:
     if data.get("status") != "success":
         return None, f"status={data.get('status', 'unknown')}"
 
-    segments = data.get("segments", [])
-    text = " ".join(seg.get("text", "").strip() for seg in segments).strip()
+    segments = data.get("segments") or []
+    text = " ".join(
+        seg["text"].strip()
+        for seg in segments
+        if isinstance(seg, dict)
+        and isinstance(seg.get("text"), str)
+        and seg["text"].strip()
+    )
     return text, "ok"
 
 

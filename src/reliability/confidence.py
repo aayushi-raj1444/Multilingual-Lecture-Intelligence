@@ -177,6 +177,8 @@ def enforce_null_if_unreadable(
     no_speech_threshold: float = 0.85,
     min_rms_threshold: float = 0.001,
     min_logprob_threshold: float = -2.0,
+    rescue_min_rms: float = 0.015,
+    rescue_min_logprob: float = -0.7,
 ) -> Dict[str, Optional[str]]:
     """Enforce text=None + explicit reason on empty, silent, or unreadable segments.
 
@@ -195,10 +197,19 @@ def enforce_null_if_unreadable(
         }
 
     if no_speech_prob is not None and no_speech_prob >= no_speech_threshold:
-        return {
-            "text": None,
-            "null_reason": f"high_no_speech_prob ({no_speech_prob:.2f} >= {no_speech_threshold})",
-        }
+        # Rescue short trailing speech chunks where Whisper's no_speech_prob
+        # spikes despite loud audio and confident token logprobs.
+        strong_speech = (
+            rms_volume is not None
+            and rms_volume >= rescue_min_rms
+            and avg_logprob is not None
+            and avg_logprob >= rescue_min_logprob
+        )
+        if not strong_speech:
+            return {
+                "text": None,
+                "null_reason": f"high_no_speech_prob ({no_speech_prob:.2f} >= {no_speech_threshold})",
+            }
 
     if avg_logprob is not None and avg_logprob < min_logprob_threshold:
         return {
