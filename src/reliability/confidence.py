@@ -197,14 +197,18 @@ def enforce_null_if_unreadable(
         }
 
     if no_speech_prob is not None and no_speech_prob >= no_speech_threshold:
-        # Rescue short trailing speech chunks where Whisper's no_speech_prob
-        # spikes despite loud audio and confident token logprobs.
         strong_speech = (
             rms_volume is not None
             and rms_volume >= rescue_min_rms
             and avg_logprob is not None
             and avg_logprob >= rescue_min_logprob
         )
+        if not strong_speech:
+            return {
+                "text": None,
+                "null_reason": f"high_no_speech_prob ({no_speech_prob:.2f} >= {no_speech_threshold})",
+            }
+        
         if not strong_speech:
             return {
                 "text": None,

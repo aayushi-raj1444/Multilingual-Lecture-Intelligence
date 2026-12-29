@@ -22,8 +22,12 @@ def _extract_reason_keys(seg: dict) -> List[str]:
             label = part.strip().split(" (")[0].split(":")[0].strip()
             if label:
                 keys.append(label)
+
     if seg.get("null_reason"):
-        keys.append(str(seg["null_reason"]).split(" (")[0].strip())
+        nr_key = str(seg["null_reason"]).split(" (")[0].strip()
+        if nr_key and nr_key not in keys:
+            keys.append(nr_key)
+    
     if seg.get("terminology_suggestions"):
         keys.append("suspected_term_error")
     return keys
