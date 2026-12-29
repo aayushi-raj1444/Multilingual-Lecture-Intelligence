@@ -9,11 +9,11 @@ EN07,raw/en/lecture_07.wav,en,clean,144.503,0.11561,28.71041,0.0,97.85
 EN08,raw/en/lecture_08.wav,en,clean,144.504,0.10925,28.52624,0.0,97.54
 EN09,raw/en/lecture_09.wav,en,clean,144.504,0.11073,28.66901,0.0,97.78
 EN10,raw/en/lecture_10.wav,en,clean,144.503,0.11141,25.8965,0.0,93.16
-OVL01,noisy/overlapped_lecture_01.wav,en,overlapped,144.504,0.12642,24.47662,0.0,90.79
-OVL02,noisy/overlapped_lecture_02.wav,en,overlapped,144.503,0.12398,25.07189,0.0,91.79
-OVL03,noisy/overlapped_lecture_03.wav,en,overlapped,144.503,0.11628,29.00612,0.0,98.34
-OVL04,noisy/overlapped_lecture_04.wav,en,overlapped,144.504,0.11522,30.40899,0.0,100.0
-OVL05,noisy/overlapped_lecture_05.wav,en,overlapped,144.504,0.11801,25.9371,0.0,93.23
+OVL01,noisy/overlapped_lecture_01.wav,en,noisy,144.504,0.12642,24.47662,0.0,90.79
+OVL02,noisy/overlapped_lecture_02.wav,en,noisy,144.503,0.12398,25.07189,0.0,91.79
+OVL03,noisy/overlapped_lecture_03.wav,en,noisy,144.503,0.11628,29.00612,0.0,98.34
+OVL04,noisy/overlapped_lecture_04.wav,en,noisy,144.504,0.11522,30.40899,0.0,100.0
+OVL05,noisy/overlapped_lecture_05.wav,en,noisy,144.504,0.11801,25.9371,0.0,93.23
 HI01,raw/hi/sample_1.mp3,hi,clean,10.0,0.14365,40.56428,0.00024,99.41
 HI02,raw/hi/sample_2.mp3,hi,clean,10.0,0.17408,44.24972,0.00187,95.31
 HI03,raw/hi/sample_3.mp3,hi,clean,10.0,0.15206,42.18916,0.00049,98.77

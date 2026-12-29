@@ -9,11 +9,11 @@ EN07,raw/en/lecture_07.wav,en,clean,144.5,recorded,
 EN08,raw/en/lecture_08.wav,en,clean,144.5,recorded,
 EN09,raw/en/lecture_09.wav,en,clean,144.5,recorded,
 EN10,raw/en/lecture_10.wav,en,clean,144.5,recorded,
-OVL01,noisy/overlapped_lecture_01.wav,en,overlapped,144.5,raw/en/lecture_01.wav,102.wav;104.wav;114.wav;116.wav;119.wav
-OVL02,noisy/overlapped_lecture_02.wav,en,overlapped,144.5,raw/en/lecture_02.wav,102.wav;104.wav;114.wav;116.wav;119.wav
-OVL03,noisy/overlapped_lecture_03.wav,en,overlapped,144.5,raw/en/lecture_03.wav,102.wav;104.wav;114.wav;116.wav;119.wav
-OVL04,noisy/overlapped_lecture_04.wav,en,overlapped,144.5,raw/en/lecture_04.wav,102.wav;104.wav;114.wav;116.wav;119.wav
-OVL05,noisy/overlapped_lecture_05.wav,en,overlapped,144.5,raw/en/lecture_05.wav,102.wav;104.wav;114.wav;116.wav;119.wav
+OVL01,noisy/overlapped_lecture_01.wav,en,noisy,144.5,raw/en/lecture_01.wav,102.wav;104.wav;114.wav;116.wav;119.wav
+OVL02,noisy/overlapped_lecture_02.wav,en,noisy,144.5,raw/en/lecture_02.wav,102.wav;104.wav;114.wav;116.wav;119.wav
+OVL03,noisy/overlapped_lecture_03.wav,en,noisy,144.5,raw/en/lecture_03.wav,102.wav;104.wav;114.wav;116.wav;119.wav
+OVL04,noisy/overlapped_lecture_04.wav,en,noisy,144.5,raw/en/lecture_04.wav,102.wav;104.wav;114.wav;116.wav;119.wav
+OVL05,noisy/overlapped_lecture_05.wav,en,noisy,144.5,raw/en/lecture_05.wav,102.wav;104.wav;114.wav;116.wav;119.wav
 HI01,raw/hi/sample_1.mp3,hi,clean,10,recorded,
 HI02,raw/hi/sample_2.mp3,hi,clean,10,recorded,
 HI03,raw/hi/sample_3.mp3,hi,clean,10,recorded,

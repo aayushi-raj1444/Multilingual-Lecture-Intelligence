@@ -4,7 +4,7 @@
 
 - Total recordings: 32
 - Clean recordings: 27
-- Overlapped recordings: 5
+- Noise-added recordings: 5
 - English recordings: 27
 - Hindi recordings: 5
 - Manifest path and duration validation: PASS
@@ -26,9 +26,9 @@ The score is normalised to a 0-100 range.
 The preferred RMS range is 0.05-0.20.
 Clipping ratios of 1% or higher receive zero clipping points.
 
-## 3. Clean versus overlapped comparison
+## 3. Clean versus noise-added comparison
 
-| Metric | Clean (27) | Overlapped (5) |
+| Metric | Clean (27) | Noise-added (5) |
 |---|---:|---:|
 | Mean SNR | 29.91 dB | 26.98 dB |
 | Mean RMS | 0.11867 | 0.11998 |
@@ -36,8 +36,7 @@ Clipping ratios of 1% or higher receive zero clipping points.
 | Mean quality score | 95.67 | 94.83 |
 
 The score distributions overlap substantially.
-Therefore, the current quality score is not a reliable standalone
-classifier for overlapping speech.
+The current quality score is not validated as a classifier for noise conditions or overlapping speech. No simultaneous-speech clips were verified in this 32-recording dataset.
 
 ## 4. Language-specific WER analysis
 
@@ -60,16 +59,16 @@ language-specific recognition performance.
 High Hindi WER despite high acoustic quality indicates that
 acoustic quality alone does not explain transcription errors.
 
-## 5. English clean versus overlapped
+## 5. English clean versus noise-added
 
-| Metric | Clean English (22) | Overlapped English (5) |
+| Metric | Clean English (22) | Noise-added English (5) |
 |---|---:|---:|
 | Mean SNR | 27.38 dB | 26.98 dB |
 | Mean quality | 95.15 | 94.83 |
 | Mean WER | 1.136% | 2.370% |
 | Mean CER | 0.612% | 1.948% |
 
-The overlapped subset has higher average WER and CER.
+The noise-added subset has higher average WER and CER.
 However, the subset contains only five recordings, so this is
 preliminary evidence rather than a validated threshold.
 
@@ -95,11 +94,11 @@ Hindi performance regressed and requires separate investigation.
 ## 7. Decisions and limitations
 
 1. Retain the current provisional quality-score formula.
-2. Do not use the score as a WER predictor or overlap detector.
+2. Do not use the score as a WER predictor, noise classifier, or overlap detector.
 3. Do not tune acoustic thresholds using mixed-language WER correlations.
 4. Investigate Hindi ASR performance separately.
 5. Add genuinely low-SNR test recordings before claiming denoising efficacy.
-6. Expand the overlapping-speech subset before calibrating overlap thresholds.
+6. Add verified simultaneous-speech recordings before calibrating overlap-detection thresholds.
 7. Preserve the existing DSP implementation until additional evidence supports changes.
 
 ## 8. Output artifacts
@@ -112,7 +111,7 @@ Hindi performance regressed and requires separate investigation.
 
 The 32-recording acoustic audit and manifest validation are complete.
 The current quality-score implementation is operational but not validated
-as a speech-recognition error predictor or overlap classifier.
+as a speech-recognition error predictor or noise-condition classifier.
 
 The conditional benchmark shows no degradation in the English clean
 subset, while highlighting Hindi regression and the need for genuine
