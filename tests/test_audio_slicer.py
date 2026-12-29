@@ -82,3 +82,53 @@ def test_save_audio_slice_clamps_end_to_recording_duration(tmp_path):
 
     assert saved_rate == sample_rate
     assert len(saved_audio) == 12000
+
+def test_save_audio_slice_handles_long_recording(tmp_path):
+    sample_rate = 16000
+    audio = np.zeros(sample_rate * 600, dtype=np.float32)
+
+    output_path = save_audio_slice(
+        audio, 100.0, 500.0, tmp_path, 10, sample_rate
+    )
+
+    saved_audio, saved_rate = sf.read(output_path)
+
+    assert saved_rate == sample_rate
+    assert len(saved_audio) == int(400.5 * sample_rate)
+
+
+def test_save_audio_slice_handles_silent_recording(tmp_path):
+    audio = np.zeros(16000, dtype=np.float32)
+
+    output_path = save_audio_slice(
+        audio, 0.2, 0.7, tmp_path, 11
+    )
+
+    saved_audio, _ = sf.read(output_path)
+
+    assert len(saved_audio) > 0
+    assert np.allclose(saved_audio, 0.0)
+
+
+def test_save_audio_slice_downmixes_stereo_to_mono(tmp_path):
+    sample_rate = 16000
+    left = np.full(sample_rate * 2, 0.2, dtype=np.float32)
+    right = np.full(sample_rate * 2, 0.1, dtype=np.float32)
+    stereo = np.column_stack((left, right))
+
+    output_path = save_audio_slice(
+        stereo, 0.5, 1.0, tmp_path, 12, sample_rate
+    )
+
+    saved_audio, saved_rate = sf.read(output_path)
+
+    assert saved_rate == sample_rate
+    assert saved_audio.ndim == 1
+    assert np.allclose(saved_audio, 0.15, atol=1e-4)
+
+
+def test_save_audio_slice_rejects_three_dimensional_audio(tmp_path):
+    audio = np.zeros((16000, 2, 2), dtype=np.float32)
+
+    with pytest.raises(ValueError, match="mono or multi-channel"):
+        save_audio_slice(audio, 0.1, 0.5, tmp_path, 13)

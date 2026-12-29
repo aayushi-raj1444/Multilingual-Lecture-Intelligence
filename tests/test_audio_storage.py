@@ -1,5 +1,5 @@
-
 import sqlite3
+import pytest
 
 from src.audio.storage import (
     initialize_database,
@@ -138,3 +138,88 @@ def test_saving_again_replaces_old_segments(tmp_path):
     assert len(segments) == 1
     assert segments[0]["text"] == "Updated segment."
     assert segments[0]["segment_index"] == 0
+
+def test_save_lecture_with_empty_segments(tmp_path):
+    db_path = tmp_path / "empty.db"
+    initialize_database(db_path)
+    lecture = make_lecture()
+    lecture.segments = []
+
+    save_lecture(lecture, db_path)
+
+    assert get_segments("lecture_01", db_path) == []
+
+
+def test_save_and_retrieve_large_segment_collection(tmp_path):
+    db_path = tmp_path / "large.db"
+    initialize_database(db_path)
+    lecture = make_lecture()
+
+    lecture.segments = [
+        Segment(
+            start=float(i * 2),
+            end=float(i * 2 + 1),
+            text=f"Lecture segment number {i}",
+        )
+        for i in range(250)
+    ]
+
+    save_lecture(lecture, db_path)
+    segments = get_segments("lecture_01", db_path)
+
+    assert len(segments) == 250
+    assert segments[0]["text"] == "Lecture segment number 0"
+    assert segments[249]["text"] == "Lecture segment number 249"
+
+
+def test_storage_preserves_unicode_transcript(tmp_path):
+    db_path = tmp_path / "unicode.db"
+    initialize_database(db_path)
+    lecture = make_lecture()
+    lecture.segments = [
+        Segment(
+            start=0.0,
+            end=3.0,
+            text="\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e \u2014 \u0928\u092e\u0942\u0928\u093e \u0935\u094d\u092f\u093e\u0916\u094d\u092f\u093e\u0928",
+            language="hi",
+        )
+    ]
+
+    save_lecture(lecture, db_path)
+    segments = get_segments("lecture_01", db_path)
+
+    assert segments[0]["text"] == "\u0928\u092e\u0938\u094d\u0924\u0947 \u0926\u0941\u0928\u093f\u092f\u093e \u2014 \u0928\u092e\u0942\u0928\u093e \u0935\u094d\u092f\u093e\u0916\u094d\u092f\u093e\u0928"
+
+
+def test_update_segment_rejects_invalid_review_status(tmp_path):
+    from src.audio.storage import update_segment_review
+
+    db_path = tmp_path / "invalid_status.db"
+    initialize_database(db_path)
+    save_lecture(make_lecture(), db_path)
+
+    with pytest.raises(ValueError, match="Invalid status"):
+        update_segment_review(
+            "lecture_01",
+            0,
+            "Corrected transcript",
+            status="invalid_status",
+            db_path=db_path,
+        )
+
+
+def test_update_segment_rejects_missing_segment(tmp_path):
+    from src.audio.storage import update_segment_review
+
+    db_path = tmp_path / "missing_segment.db"
+    initialize_database(db_path)
+    save_lecture(make_lecture(), db_path)
+
+    with pytest.raises(ValueError, match="not found"):
+        update_segment_review(
+            "lecture_01",
+            999,
+            "Corrected transcript",
+            status="verified",
+            db_path=db_path,
+        )

@@ -13,3 +13,13 @@ outputs/**/*.json
 *.sqlite3
 
 temp/audio_slices/
+
+# Local temporary experiments and generated artifacts
+temp/
+outputs/conditional_preprocess_gate_32.csv
+outputs/eval_conditional_32.csv
+outputs/eval_raw_32.csv
+
+# Integration transfer copy
+nebula_integration.zip
+/nebulagenesis-integration/

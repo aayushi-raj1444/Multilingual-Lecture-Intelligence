@@ -50,7 +50,7 @@ The 32-clip raw-versus-conditional preprocessing benchmark has been completed an
 
 ## Summary
 
-- The full repository test suite passed all 83 tests.
+- The selected repository test suite passed all 96 tests (8.85 seconds).
 - Corrupted WAV handling was manually verified.
 - Silent-segment and transcript-conflict behavior were covered by automated tests.
 - Acoustic quality scoring matched on the recorded verification input.
@@ -61,3 +61,37 @@ The 32-clip raw-versus-conditional preprocessing benchmark has been completed an
 - Review and commit the intended source, scripts, and documentation.
 - Keep generated evaluation files, temporary test data, ZIP archives, and the extracted integration copy out of the commit.
 - Push the verified commit to the shared main branch.
+
+## Day 2 - Member A additional verification (2026-12-29)
+
+### Automated tests
+
+- Full selected test run: 96 passed in 8.85 seconds.
+- Audio slicer tests: 10 passed, including long recordings, silence, stereo downmixing, and rejection of 3D audio.
+- Audio storage tests: 10 passed, including empty segments, large segment collections, Unicode transcripts, invalid review status, and missing segment updates.
+- DB evidence tests: 6 passed, including idempotent initialization, invalid pass source, Unicode evidence, and conflict filtering.
+- Command used:
+  `python -m pytest tests scripts -v --ignore=nebulagenesis-integration`
+- The integration copy was retained. Explicit exclusion avoided duplicate pytest module collection.
+
+### Raw dataset integrity
+
+- `git diff --quiet HEAD -- data/raw data/noisy` passed.
+- No untracked, non-ignored files were found under `data/raw/` or `data/noisy/`.
+- No staged raw/noisy changes were reported.
+- Verification confirms the current Git-tracked files match HEAD.
+
+### Git ignore verification
+
+- Temporary experiment artifacts under `temp/` are ignored.
+- Database files (`*.db`, `*.sqlite`, `*.sqlite3`) are ignored.
+- Generated benchmark files `eval_raw_32.csv`, `eval_conditional_32.csv`, and `conditional_preprocess_gate_32.csv` are ignored.
+- Integration transfer ZIP and extracted integration directory are ignored.
+- `.pytest_cache/` and generated JSON outputs are ignored.
+- Existing tracked evaluation reports, including `outputs/day1_acoustic_metrics.csv`, remain tracked and are not hidden by the new rules.
+
+### Remaining notes
+
+- `data/manifest.csv.before_day1_path_fix` remains untracked and has been preserved.
+- No raw audio files or generated reports were deleted.
+- No production source code was changed as part of these additional tests.
