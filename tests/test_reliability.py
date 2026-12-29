@@ -325,3 +325,13 @@ def test_schema_accepts_null_text_segment():
     )
     assert seg.text is None
     assert seg.null_reason is not None
+
+def test_high_no_speech_prob_rescues_loud_confident_trailing_speech():
+    res = enforce_null_if_unreadable(
+        text="On the other hand, the nuclear imaging.",
+        no_speech_prob=0.98,
+        avg_logprob=-0.42,
+        rms_volume=0.107,
+    )
+    assert res["text"] == "On the other hand, the nuclear imaging."
+    assert res["null_reason"] is None
