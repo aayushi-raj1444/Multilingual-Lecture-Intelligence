@@ -2,6 +2,7 @@
 import subprocess
 import tempfile
 from pathlib import Path
+from functools import lru_cache
 
 import numpy as np
 import soundfile as sf
@@ -15,6 +16,21 @@ SAMPLE_RATE = 16000
 HIGH_PASS_CUTOFF = 80
 NOISE_REDUCTION_STRENGTH = 0.3
 SNR_DENOISING_THRESHOLD_DB = 10.0
+
+# SNR estimation safeguards
+SNR_FRAME_LENGTH_MS = 20
+SNR_HOP_LENGTH_MS = 10
+MIN_NOISE_REGION_MS = 1000
+MIN_TOTAL_NOISE_MS = 1000
+MIN_SPEECH_MS = 300
+MIN_NOISE_RMS = 1e-6
+MIN_SPEECH_NOISE_RATIO = 1.05
+
+
+@lru_cache(maxsize=1)
+def get_shared_vad() -> SileroVAD:
+    """Load and reuse one Silero VAD instance."""
+    return SileroVAD()
 
 
 def convert_to_wav(input_path: Path, output_path: Path) -> None:
@@ -41,6 +57,9 @@ def convert_to_wav(input_path: Path, output_path: Path) -> None:
 def normalize_loudness(audio: np.ndarray) -> np.ndarray:
     """Normalize audio to a consistent RMS level."""
 
+    if len(audio) == 0:
+        return audio.astype(np.float32)
+
     rms = np.sqrt(np.mean(audio ** 2))
 
     if rms < 1e-8:
@@ -49,7 +68,6 @@ def normalize_loudness(audio: np.ndarray) -> np.ndarray:
     target_rms = 0.1
     normalized = audio * (target_rms / rms)
 
-    # Prevent clipping.
     peak = np.max(np.abs(normalized))
 
     if peak > 0.99:
@@ -85,8 +103,152 @@ def reduce_noise(audio: np.ndarray) -> np.ndarray:
     return reduced.astype(np.float32)
 
 
-def calculate_acoustic_metrics(audio: np.ndarray) -> dict:
-    """Calculate RMS, clipping, estimated SNR and normalized quality score."""
+def _estimate_vad_snr(
+    audio: np.ndarray,
+    vad: SileroVAD,
+) -> float | None:
+    """
+    Estimate SNR using sufficiently long non-speech regions.
+
+    Returns None when speech or a reliable noise reference
+    cannot be established.
+
+    This is a heuristic estimate, not ground-truth SNR.
+    """
+
+    if len(audio) < SAMPLE_RATE:
+        return None
+
+    speech_regions = get_speech_timestamps(audio, vad)
+
+    if not speech_regions:
+        return None
+
+    # Build a speech mask.
+    speech_mask = np.zeros(len(audio), dtype=bool)
+
+    for region in speech_regions:
+        start = max(0, region["start"])
+        end = min(len(audio), region["end"])
+        speech_mask[start:end] = True
+
+    frame_length = int(
+        SAMPLE_RATE * SNR_FRAME_LENGTH_MS / 1000
+    )
+    hop_length = int(
+        SAMPLE_RATE * SNR_HOP_LENGTH_MS / 1000
+    )
+
+    speech_rms = []
+    noise_rms = []
+
+    # Analyze only complete frames.
+    for start in range(
+        0,
+        len(audio) - frame_length + 1,
+        hop_length,
+    ):
+        end = start + frame_length
+
+        frame = audio[start:end]
+        frame_rms = float(np.sqrt(np.mean(frame ** 2)))
+
+        # Accept only frames entirely outside speech regions.
+        if np.any(speech_mask[start:end]):
+            continue
+
+        noise_rms.append(frame_rms)
+
+    # Calculate speech-frame RMS separately.
+    for start in range(
+        0,
+        len(audio) - frame_length + 1,
+        hop_length,
+    ):
+        end = start + frame_length
+
+        if np.all(speech_mask[start:end]):
+            frame = audio[start:end]
+            speech_rms.append(
+                float(np.sqrt(np.mean(frame ** 2)))
+            )
+
+    min_speech_frames = int(
+        np.ceil(MIN_SPEECH_MS / SNR_HOP_LENGTH_MS)
+    )
+
+    min_noise_frames = int(
+        np.ceil(MIN_TOTAL_NOISE_MS / SNR_HOP_LENGTH_MS)
+    )
+
+    if (
+        len(speech_rms) < min_speech_frames
+        or len(noise_rms) < min_noise_frames
+    ):
+        return None
+
+    # Require at least one continuous noise-only region.
+    longest_noise_run = 0
+    current_noise_run = 0
+
+    for start in range(
+        0,
+        len(audio) - frame_length + 1,
+        hop_length,
+    ):
+        end = start + frame_length
+
+        if not np.any(speech_mask[start:end]):
+            current_noise_run += 1
+            longest_noise_run = max(
+                longest_noise_run,
+                current_noise_run,
+            )
+        else:
+            current_noise_run = 0
+
+    min_region_frames = int(
+        np.ceil(MIN_NOISE_REGION_MS / SNR_HOP_LENGTH_MS)
+    )
+
+    if longest_noise_run < min_region_frames:
+        return None
+
+    # Median reduces sensitivity to isolated loud frames.
+    estimated_noise_rms = float(np.median(noise_rms))
+    estimated_speech_rms = float(np.median(speech_rms))
+
+    if estimated_noise_rms < MIN_NOISE_RMS:
+        return None
+
+    # Reject unreliable noise references.
+    if estimated_speech_rms <= (
+        estimated_noise_rms * MIN_SPEECH_NOISE_RATIO
+    ):
+        return None
+
+    # RMS ratio is used as a practical power-ratio estimate.
+    estimated_snr_db = 20.0 * np.log10(
+        estimated_speech_rms / estimated_noise_rms
+    )
+
+    if not np.isfinite(estimated_snr_db):
+        return None
+
+    return float(estimated_snr_db)
+
+
+def calculate_acoustic_metrics(
+    audio: np.ndarray,
+    vad: SileroVAD | None = None,
+) -> dict:
+    """
+    Calculate RMS, clipping, conservative estimated SNR
+    and normalized acoustic quality score.
+
+    The optional VAD argument preserves compatibility
+    with existing callers.
+    """
 
     audio = np.asarray(audio, dtype=np.float32)
 
@@ -103,60 +265,47 @@ def calculate_acoustic_metrics(audio: np.ndarray) -> dict:
             "quality_score": None,
         }
 
-    # RMS volume
     signal_power = float(np.mean(audio ** 2))
     rms = float(np.sqrt(signal_power))
 
-    # Clipping ratio
-    clipping_ratio = float(np.mean(np.abs(audio) >= 0.99))
+    clipping_ratio = float(
+        np.mean(np.abs(audio) >= 0.99)
+    )
 
-    # Frame-based noise-floor estimation
-    frame_length = int(SAMPLE_RATE * 0.020)
-    hop_length = int(SAMPLE_RATE * 0.010)
+    estimated_snr_db = None
 
-    if len(audio) < frame_length or signal_power < 1e-12:
-        estimated_snr_db = None
-    else:
-        frame_rms = []
-
-        for start in range(0, len(audio) - frame_length + 1, hop_length):
-            frame = audio[start:start + frame_length]
-            frame_rms.append(np.sqrt(np.mean(frame ** 2)))
-
-        frame_rms = np.asarray(frame_rms)
-
-        # Estimate background noise from the quietest 20% of frames.
-        noise_frame_count = max(1, int(np.ceil(len(frame_rms) * 0.20)))
-
-        quiet_frames = np.partition(
-            frame_rms, noise_frame_count - 1
-        )[:noise_frame_count]
-
-        noise_rms = float(np.median(quiet_frames))
-        noise_power = noise_rms ** 2
-
-        signal_only_power = signal_power - noise_power
-
-        if noise_power < 1e-12 or signal_only_power <= 0:
-            estimated_snr_db = None
-        else:
-            estimated_snr_db = float(
-                10 * np.log10(signal_only_power / noise_power)
+    if signal_power >= 1e-12 and len(audio) >= SAMPLE_RATE:
+        try:
+            active_vad = (
+                vad if vad is not None else get_shared_vad()
             )
 
+            estimated_snr_db = _estimate_vad_snr(
+                audio,
+                active_vad,
+            )
+
+        except (RuntimeError, ValueError, OSError):
+            # Do not substitute an unreliable SNR estimate.
+            estimated_snr_db = None
+
     # --------------------------------------------------
-    # Provisional normalized acoustic quality score
-    # Range: 0-100
+    # Provisional normalized acoustic quality score.
+    # Range: 0-100 when SNR is available.
     # --------------------------------------------------
 
-    # SNR component: 0 dB = 0, 30 dB or higher = 100.
     snr_score = (
-        float(np.clip(estimated_snr_db / 30.0, 0.0, 1.0) * 100)
+        float(
+            np.clip(
+                estimated_snr_db / 30.0,
+                0.0,
+                1.0,
+            ) * 100
+        )
         if estimated_snr_db is not None
         else None
     )
 
-    # RMS component: preferred speech range is 0.05-0.20.
     if rms <= 0.005 or rms >= 0.8:
         rms_score = 0.0
     elif rms < 0.05:
@@ -166,16 +315,19 @@ def calculate_acoustic_metrics(audio: np.ndarray) -> dict:
     else:
         rms_score = (0.8 - rms) / 0.6 * 100
 
-    # Clipping component: 1% or more receives zero points.
     clipping_score = float(
-        np.clip(1.0 - clipping_ratio / 0.01, 0.0, 1.0) * 100
+        np.clip(
+            1.0 - clipping_ratio / 0.01,
+            0.0,
+            1.0,
+        ) * 100
     )
 
-    # Avoid assigning a reasonable score to near-silent audio.
     if rms <= 0.005:
         quality_score = 0.0
     elif snr_score is None:
-        quality_score = (rms_score + clipping_score) / 2
+        # Do not generate a quality score from incomplete metrics.
+        quality_score = None
     else:
         quality_score = (
             0.50 * snr_score
@@ -187,7 +339,11 @@ def calculate_acoustic_metrics(audio: np.ndarray) -> dict:
         "rms_volume": rms,
         "estimated_snr_db": estimated_snr_db,
         "clipping_ratio": clipping_ratio,
-        "quality_score": round(float(quality_score), 2),
+        "quality_score": (
+            round(float(quality_score), 2)
+            if quality_score is not None
+            else None
+        ),
     }
 
 
@@ -197,7 +353,8 @@ def preprocess_audio(
     apply_denoising: bool = True,
 ) -> Path:
     """
-    Preprocess one audio recording using filtering, denoising and VAD.
+    Preprocess one audio recording using filtering,
+    conditional denoising and VAD.
 
     Original input is never modified.
     """
@@ -206,9 +363,14 @@ def preprocess_audio(
     output_path = Path(output_path)
 
     if not input_path.exists():
-        raise FileNotFoundError(f"Input audio not found: {input_path}")
+        raise FileNotFoundError(
+            f"Input audio not found: {input_path}"
+        )
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.parent.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     with tempfile.TemporaryDirectory() as temp_dir:
 
@@ -222,16 +384,27 @@ def preprocess_audio(
         )
 
         if sample_rate != SAMPLE_RATE:
-            raise ValueError("Unexpected sample rate after FFmpeg conversion.")
+            raise ValueError(
+                "Unexpected sample rate after FFmpeg conversion."
+            )
 
-        # 1. Normalize loudness
+        if audio.ndim == 2:
+            audio = np.mean(audio, axis=1)
+
+        # 1. Normalize loudness.
         audio = normalize_loudness(audio)
 
-                # 2. Remove low-frequency noise (disabled for isolated testing)
+        # 2. High-pass filter remains disabled for isolated testing.
         # audio = apply_high_pass_filter(audio)
 
-        # 3. Apply conditional spectral denoising
-        initial_metrics = calculate_acoustic_metrics(audio)
+        # 3. Load shared VAD and estimate initial SNR.
+        vad = get_shared_vad()
+
+        initial_metrics = calculate_acoustic_metrics(
+            audio,
+            vad=vad,
+        )
+
         initial_snr = initial_metrics["estimated_snr_db"]
 
         denoising_applied = False
@@ -249,25 +422,40 @@ def preprocess_audio(
             f"Denoising applied: {denoising_applied}"
         )
 
-        # 4. Detect speech using Silero VAD
-        vad = SileroVAD()
-        speech_chunks = get_speech_timestamps(audio, vad)
+        # 4. Detect speech using the same VAD instance.
+        speech_chunks = get_speech_timestamps(
+            audio,
+            vad,
+        )
 
-        # 5. Remove non-speech regions
-        audio = remove_silence(audio, speech_chunks)
+        # 5. Remove non-speech regions.
+        audio = remove_silence(
+            audio,
+            speech_chunks,
+        )
 
-        # 6. Prevent clipping
-        audio = np.clip(audio, -1.0, 1.0)
+        # 6. Prevent clipping.
+        audio = np.clip(
+            audio,
+            -1.0,
+            1.0,
+        )
 
-        # 7. Calculate acoustic metrics
-        metrics = calculate_acoustic_metrics(audio)
+        # 7. Calculate final acoustic metrics.
+        metrics = calculate_acoustic_metrics(
+            audio,
+            vad=vad,
+        )
 
         print(f"\nProcessed: {input_path.name}")
         print(f"Speech chunks: {len(speech_chunks)}")
-        print(f"Final duration: {len(audio) / SAMPLE_RATE:.2f} seconds")
+        print(
+            f"Final duration: "
+            f"{len(audio) / SAMPLE_RATE:.2f} seconds"
+        )
         print(f"Acoustic metrics: {metrics}")
 
-        # 8. Save processed audio
+        # 8. Save processed audio.
         sf.write(
             output_path,
             audio,

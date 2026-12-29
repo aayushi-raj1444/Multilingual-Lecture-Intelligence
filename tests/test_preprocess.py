@@ -103,7 +103,7 @@ def test_very_short_audio_metrics():
 
     assert metrics["estimated_snr_db"] is None
     assert metrics["rms_volume"] > 0
-    assert metrics["quality_score"] is not None
+    assert metrics["quality_score"] is None
 
 def test_normalize_loudness_prevents_clipping():
     """Loudness normalization should prevent peaks from exceeding 0.99."""
