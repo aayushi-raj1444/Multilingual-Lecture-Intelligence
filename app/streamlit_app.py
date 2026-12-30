@@ -2,8 +2,16 @@ import json
 from pathlib import Path
 
 import streamlit as st
+import sys
+from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+# Now your src.* imports will work regardless of how Streamlit is launched
 from src.db.storage import (
+
     DEFAULT_DB_PATH,
     get_lectures,
     get_segments,
@@ -111,8 +119,10 @@ st.write(
 
 # Final Verified JSON export.
 verified_segments = [
-    s for s in segments if s.get("status") == "verified"
+    s for s in segments
+    if s.get("status") in ("accepted", "verified")
 ]
+st.write(f"{len(verified_segments)} verified segments available for export.")
 
 verified_export = {
     "lecture_id": selected_lecture,
