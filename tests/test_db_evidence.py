@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import pytest
 from src.db.storage import initialize_database, save_segment_evidence, get_segment_evidence
@@ -133,3 +134,44 @@ def test_get_conflict_segments_returns_only_conflicted_rows(tmp_path):
     assert results[0]["id"] == ids[0]
     assert results[0]["conflicts"] == [{"type": "transcript_mismatch"}]
     assert results[0]["evidence"] == {"confidence": 0.7}
+
+
+def test_corrupted_database_is_rejected_without_overwriting(tmp_path):
+    db = tmp_path / "corrupted.sqlite"
+    corrupted_content = b"This is not a valid SQLite database"
+    db.write_bytes(corrupted_content)
+
+    with pytest.raises(sqlite3.DatabaseError):
+        initialize_database(db)
+
+    assert db.read_bytes() == corrupted_content
+
+
+def test_missing_segment_evidence_returns_none(tmp_path):
+    db = tmp_path / "missing_segment.sqlite"
+    initialize_database(db)
+
+    assert get_segment_evidence(999, db_path=db) is None
+
+
+def test_malformed_evidence_json_raises_clear_error(tmp_path):
+    db = tmp_path / "malformed.sqlite"
+    initialize_database(db)
+
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO lectures "
+            "(lecture_id, audio_file, preprocessed, status) "
+            "VALUES ('L4', 'L4.wav', 0, 'pending')"
+        )
+        conn.execute(
+            "INSERT INTO audio_segments "
+            "(lecture_id, segment_index, start, end, text, evidence_json) "
+            "VALUES ('L4', 0, 0.0, 2.0, 'test', '{invalid json')"
+        )
+        segment_id = conn.execute(
+            "SELECT id FROM audio_segments WHERE lecture_id='L4'"
+        ).fetchone()[0]
+
+    with pytest.raises(json.JSONDecodeError):
+        get_segment_evidence(segment_id, db_path=db)

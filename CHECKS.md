@@ -95,3 +95,52 @@ The 32-clip raw-versus-conditional preprocessing benchmark has been completed an
 - `data/manifest.csv.before_day1_path_fix` remains untracked and has been preserved.
 - No raw audio files or generated reports were deleted.
 - No production source code was changed as part of these additional tests.
+
+## Day 2 - Member A additional verification (2026-12-30)
+
+### Automated tests
+
+- Full selected test suite: **108 passed in 8.57 seconds**.
+- Audio slicer tests: **18 passed**, including non-finite timestamps and NaN/Inf audio samples.
+- DB evidence tests: **9 passed**, including corrupted database handling, missing segment evidence, and malformed evidence JSON.
+- Command used:
+  `.\.venv\Scripts\python.exe -m pytest tests scripts -v --ignore=nebulagenesis-integration`
+- The extracted integration copy was excluded to avoid duplicate pytest module collection.
+- No test failures were reported.
+
+### Acoustic failure-mode documentation
+
+- Updated `docs/day4_baseline_report.md`.
+- Documented overlapping voices, heavy non-stationary noise, and soft-consonant muffling.
+- Distinguished observed transcription errors from general engineering risks requiring further validation.
+- Preserved the existing benchmark results and key takeaways.
+
+### Raw dataset integrity
+
+- `git diff --quiet HEAD -- data/raw data/noisy` passed.
+- `git status --short -- data/raw data/noisy` returned no changes.
+- Current tracked dataset files match HEAD.
+- A current SHA256 snapshot was saved outside the repository at:
+  `$env:TEMP\nebula_dataset_hashes_day2.txt`
+- This snapshot records current hashes; no earlier SHA256 baseline was available for historical comparison.
+
+### Git ignore verification
+
+- `git check-ignore -v` successfully matched all six test paths:
+  - `temp/day2_probe.tmp`
+  - `temp/audio_slices/day2_probe.wav`
+  - `data/nebula.db`
+  - `data/nebula.sqlite`
+  - `outputs/day2_probe.json`
+  - `outputs/eval_raw_32.csv`
+- Actual artifact inspection with `git status --short --ignored temp data outputs` confirmed that temporary files, databases, and generated outputs are ignored.
+- `data/manifest.csv.before_day1_path_fix` remains untracked and has been preserved.
+- No ignored artifacts were deleted.
+
+### Remaining notes
+
+- Slicer implementation and its edge-case tests were updated during this verification.
+- DB evidence edge-case tests were added.
+- The existing backup files remain preserved.
+- No commit or push was performed as part of this verification.
+

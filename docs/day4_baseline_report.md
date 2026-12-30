@@ -23,6 +23,25 @@
 | `overlapped_lecture_02` | 6.44% / 6.24% | **Overlapped-speech substitutions** (highest-WER English clip; errors occur during overlapping speaker segments later in the clip) | `like pet inspect, they can visualize very small quantities of tracer...` | `like pet inspect, they can visualize very small quantities of tracer...` *(diverges in overlapped segments)* | `lang=en (0.9992)`, `logprob=-0.113`, `no_speech=0.052`, `comp=1.770` |
 | `lecture_06` | 3.41% / 2.13% | **Minor wording / pause sensitivity** (highest-WER clean English clip; slightly elevated `no_speech_prob` on pauses) | `our different properties and see whether they apply...` | `our different properties and see whether they apply...` | `lang=en (0.9976)`, `logprob=-0.104`, `no_speech=0.243`, `comp=1.793` |
 
-## 3. Key Takeaways for Next Stages
+
+## 3. Acoustic Failure Modes and Robustness Risks
+
+The following failure modes are relevant to lecture transcription. Some are supported by observations in the current dataset, while others are documented as engineering risks requiring further validation.
+
+| Failure Mode | Effect on Audio / ASR | Evidence in Current Dataset | Potential Mitigation |
+| :--- | :--- | :--- | :--- |
+| **Overlapping voices** | Simultaneous speakers mask each other's speech, causing word substitutions, missed words and unreliable segmentation. | `overlapped_lecture_02` shows transcription errors in overlapping speaker segments. However, simultaneous-speech ground truth has not been independently verified across the dataset. | Use overlap-aware segmentation and consider speaker separation or diarization. Preserve uncertain segments for human review. |
+| **Heavy non-stationary noise** | Changing noise sources such as traffic, machinery and sudden impacts can mask speech. A fixed noise profile may fail to remove changing noise or may suppress useful speech frequencies. | Existing noise-added recordings do not establish denoising effectiveness under genuinely low-SNR conditions. | Evaluate on recordings with verified low SNR and changing background noise. Compare raw and processed transcription quality before enabling aggressive denoising. |
+| **Soft-consonant muffling** | Low-energy consonants such as /s/, /f/ and /th/ can be masked by background noise, poor microphone response or compression. This can change technical terms and reduce word recognition accuracy. | Documented as a general acoustic risk; no isolated soft-consonant failure has yet been independently measured in the current dataset. | Avoid excessive denoising and filtering. Preserve high-frequency speech information and evaluate phoneme-sensitive transcription errors. |
+
+### 3.1 Validation Limitations
+
+- Overlapping-speech errors have been observed in an existing noisy lecture, but the dataset does not yet provide independently verified simultaneous-speech ground truth.
+- Current noise-added recordings do not adequately demonstrate performance under genuinely low-SNR, non-stationary noise.
+- Soft-consonant degradation remains a documented risk rather than a separately validated experimental finding.
+- These failure modes should guide future dataset collection and evaluation, not be treated as proof that a particular mitigation is effective.
+
+
+## 4. Key Takeaways for Next Stages
 1. **Confidence Signals Work for Reliability Flagging (Week 3):** The two worst clips (`sample_4`, `sample_3`) both had `avg_logprob < -1.0` (`-2.511` and `-1.147`), and `sample_2` had elevated `compression_ratio` (`2.034`).
 2. **Code-Switched Hindi + English Technical Terms Are the Main Bottleneck:** `faster-whisper` (`small`, `int8`) handles English Signals & Systems lectures well even with mild overlap (`1.31%` avg WER), but struggles heavily when Hindi explanations contain dense English communication-engineering terminology (`81.64%` avg WER).

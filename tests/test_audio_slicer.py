@@ -132,3 +132,34 @@ def test_save_audio_slice_rejects_three_dimensional_audio(tmp_path):
 
     with pytest.raises(ValueError, match="mono or multi-channel"):
         save_audio_slice(audio, 0.1, 0.5, tmp_path, 13)
+
+
+@pytest.mark.parametrize("start,end", [
+    (float("nan"), 1.0),
+    (0.0, float("nan")),
+    (float("inf"), 2.0),
+    (0.0, float("inf")),
+    (float("-inf"), 1.0),
+])
+def test_save_audio_slice_rejects_non_finite_timestamps(
+    tmp_path, start, end
+):
+    audio = np.ones(16000, dtype=np.float32)
+
+    with pytest.raises(ValueError):
+        save_audio_slice(audio, start, end, tmp_path, 1)
+
+
+@pytest.mark.parametrize("bad_value", [
+    float("nan"),
+    float("inf"),
+    float("-inf"),
+])
+def test_save_audio_slice_rejects_non_finite_audio(
+    tmp_path, bad_value
+):
+    audio = np.ones(16000, dtype=np.float32)
+    audio[100] = bad_value
+
+    with pytest.raises(ValueError):
+        save_audio_slice(audio, 0.1, 0.5, tmp_path, 1)

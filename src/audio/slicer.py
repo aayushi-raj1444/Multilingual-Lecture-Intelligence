@@ -22,15 +22,22 @@ def save_audio_slice(
     if sample_rate <= 0:
         raise ValueError("sample_rate must be positive")
 
+    if not np.isfinite(start) or not np.isfinite(end):
+        raise ValueError("Timestamps must be finite")
+
     if start < 0 or end <= start:
         raise ValueError("Timestamps must satisfy 0 <= start < end")
 
     audio = np.asarray(audio, dtype=np.float32)
 
+    if not np.all(np.isfinite(audio)):
+        raise ValueError("Audio contains non-finite samples")
+
     if audio.ndim == 2:
         audio = np.mean(audio, axis=1)
     elif audio.ndim != 1:
         raise ValueError("Audio must be mono or multi-channel")
+
     padding_samples = int(sample_rate * SLICE_PADDING_MS / 1000)
 
     start_sample = int(start * sample_rate) - padding_samples
