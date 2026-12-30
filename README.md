@@ -310,3 +310,48 @@ streamlit run app/streamlit_app.py
 # 3. Run the complete test suite (83 tests)
 python -m pytest -v
 ```
+
+## Week 4 Final Evaluation Results (`32` Labelled Clips)
+
+### 1. WER / CER Benchmark (`src/eval/evaluate.py`)
+Evaluated on `32` UTF-8 ground-truth JSONs in `data/labels/` (`TOTAL FILES: 32 | FAILED/MISSING: 0`). Missing, failed, and corrupted predictions remain penalized at `100.00%` error.
+
+| Category | n | Baseline `--no-preprocess` (WER / CER) | Preprocessed (WER / CER) | Delta (WER / CER) |
+| :--- | :---: | :---: | :---: | :---: |
+| `en/clean` (`lecture_01`–`10`) | 10 | 0.44% / 0.23% | 1.14% / 0.68% | +0.70 pp / +0.45 pp |
+| `en/clean` (`new_sample01`–`12`) | 12 | 0.36% / 0.32% | 0.74% / 0.47% | +0.38 pp / +0.15 pp |
+| `en/clean` (all) | 22 | 0.40% / 0.28% | 0.92% / 0.57% | +0.53 pp / +0.29 pp |
+| `en/noisy` (`overlapped_01`–`05`) | 5 | 2.21% / 2.08% | 3.08% / 2.37% | +0.87 pp / +0.29 pp |
+| **English (`en` — all)** | **27** | **0.73% / 0.61%** | **1.32% / 0.90%** | **+0.59 pp / +0.29 pp** |
+| **Hindi (`hi/clean`, `sample_1`–`5`)** | **5** | **62.84% / 32.57%** | **62.24% / 31.17%** | **-0.60 pp / -1.40 pp** |
+| **Overall** | **32** | **10.44% / 5.61%** | **10.84% / 5.63%** | **+0.40 pp / +0.02 pp** |
+
+*Note:* Following the loud-speech null-rescue fix in `src/reliability/confidence.py`, `lecture_01` dropped from `2.94% -> 0.37%` WER and `overlapped_lecture_01` dropped from `3.28% -> 0.73%` WER.
+
+### 2. Reliability Engine Flag Precision / Recall (`src/eval/eval_reliability.py`)
+
+| WER Cutoff | Flag Rule (`min_flag_ratio`) | TP | FP | FN | TN | Precision | Recall | F1 |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `>= 15%` | `0.00` (any segment, pre-glossary refresh) | 5 | 7 | 0 | 20 | 0.417 | 1.000 | 0.588 |
+| `>= 15%` | `0.20` (>=20% segments)* | 5 | 0 | 0 | 27 | 1.000 | 1.000 | 1.000 |
+| `>= 5%` | `0.00` (any segment) | 5 | 7 | 1 | 19 | 0.417 | 0.833 | 0.556 |
+
+*\*Length-imbalance caveat:* All 5 high-WER positives are short Hindi clips (`1–3` segments), while English clips are longer; see [`docs/what_failed_report.md`](docs/what_failed_report.md) for full details.
+
+## Week 4 Reproduction Commands
+
+```powershell
+# 1. Run full automated test suite
+python -m pytest -v
+
+# 2. Evaluate WER/CER against all 32 labelled clips
+python -m src.eval.evaluate --labels-dir data/labels --pred-dir outputs/w4_preprocessed --csv-out outputs/eval_w4_preprocessed.csv
+
+# 3. Run Reliability Engine checks
+python -m src.reliability.check --input outputs/w4_preprocessed --out-dir outputs/w4_checked --review-queue outputs/w4_review_queue.json
+
+# 4. Measure Reliability Engine Precision / Recall / F1
+python -m src.eval.eval_reliability --pred-dir outputs/w4_checked --eval-csv outputs/eval_w4_preprocessed.csv --wer-thresh 0.15 --csv-out outputs/eval_w4_reliability.csv
+
+# 5. Launch the Human-in-the-Loop Streamlit Review UI
+streamlit run app/streamlit_app.py
