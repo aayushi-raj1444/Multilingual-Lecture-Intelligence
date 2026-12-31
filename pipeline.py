@@ -1,6 +1,8 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Optional, Tuple
 
@@ -9,7 +11,6 @@ from faster_whisper import WhisperModel
 
 from src.asr.transcribe import (
     AUDIO_EXTENSIONS,
-    collect_audio_files,
     load_audio_ffmpeg,
     save_output,
     transcribe_audio,
@@ -17,6 +18,9 @@ from src.asr.transcribe import (
 from src.audio.features import extract_segment_features
 from src.audio.slicer import save_audio_slice
 from src.audio.storage import initialize_database, save_lecture
+from src.extractors.audio import AudioExtractor
+from src.extractors.base import ExtractorRegistry
+from src.extractors.text import TextExtractor
 from src.nlp.extract import extract_lecture_info, load_glossary
 from src.nlp.language import detect_segment_language
 from src.reliability.check import evaluate_lecture_output
@@ -30,6 +34,8 @@ from src.schema import (
     ExtractedInformation,
     LectureOutput,
 )
+
+MODEL_LOCK = threading.Lock()
 
 
 def make_error_output(
@@ -145,6 +151,31 @@ def _load_raw_json(
     return None
 
 
+def build_default_registry() -> ExtractorRegistry:
+    """Create the default NEBULA extractor registry (audio + text)."""
+    registry = ExtractorRegistry()
+    registry.register(AudioExtractor())
+    registry.register(TextExtractor())
+    return registry
+
+
+def collect_input_files(
+    input_path: Path,
+    registry: ExtractorRegistry,
+) -> list[Path]:
+    """Collect all registry-supported files recursively, or pass single/missing files through."""
+    if input_path.is_file():
+        return [input_path]
+    if input_path.is_dir():
+        return sorted(
+            p
+            for p in input_path.rglob("*")
+            if p.is_file() and registry.is_supported(p)
+        )
+    # Missing path: pass through so process_file() emits a valid status="error" JSON
+    return [input_path]
+
+
 def process_file(
     audio_path: Path,
     model: Any,
@@ -162,71 +193,46 @@ def process_file(
     compare_raw: bool = False,
     rel_path: Optional[Path] = None,
     raw_output: Optional[dict] = None,
+    registry: Optional[ExtractorRegistry] = None,
+    model_lock: Optional[threading.Lock] = None,
 ) -> LectureOutput:
-    """Run validation -> optional preprocess -> ASR -> features -> NLP/reliability/conflicts -> JSON."""
+    """Route any input file through ExtractorRegistry -> optional post-processing -> JSON."""
+    active_registry = registry if registry is not None else build_default_registry()
+
     try:
-        validate_audio_input(audio_path)
+        extractor = active_registry.get_extractor(audio_path)
+    except ValueError as exc:
+        result = make_error_output(
+            lecture_id=lecture_id,
+            audio_file=audio_path.name,
+            error_msg=str(exc),
+            preprocessed=use_preprocess,
+        )
+        save_output(result, output_path)
+        return result
 
-        audio_array: Optional[np.ndarray] = None
-        acoustic_stats: Optional[AcousticStats] = None
-
-        if use_preprocess:
-            with tempfile.TemporaryDirectory(prefix="nebula_prep_") as tmp:
-                audio_array, acoustic_stats = run_preprocess(
-                    audio_path, Path(tmp)
-                )
-        else:
-            audio_array = load_audio_ffmpeg(audio_path)
-
-        result = transcribe_audio(
-            audio_path=audio_path,
+    try:
+        result = extractor.extract(
+            audio_path,
             model=model,
+            lecture_id=lecture_id,
+            preprocess=use_preprocess,
             model_name=model_name,
             device=device,
             compute_type=compute_type,
             beam_size=beam_size,
             vad_filter=vad_filter,
-            preprocessed=use_preprocess,
-            audio_array=audio_array,
-            lecture_id=lecture_id,
+            run_nlp=False,
+            slice_dir=Path("temp") / "audio_slices" / lecture_id,
+            validate_fn=validate_audio_input,
+            preprocess_fn=run_preprocess,
+            transcribe_fn=transcribe_audio,
+            extract_features_fn=extract_segment_features,
+            save_slice_fn=save_audio_slice,
+            model_lock=model_lock,
         )
 
-        # 1. Per-segment acoustic features & padded audio slices
-        if result.status == "success" and audio_array is not None:
-            audio_duration = len(audio_array) / 16000.0
-            for index, segment in enumerate(result.segments, start=1):
-                if segment.end <= segment.start or segment.start >= audio_duration:
-                    continue
-
-                features = extract_segment_features(
-                    audio=audio_array,
-                    start=segment.start,
-                    end=segment.end,
-                    text=segment.text or "",
-                    sample_rate=16000,
-                )
-
-                segment.acoustic_stats = features["acoustic_stats"]
-                segment.zcr = features["zcr"]
-                segment.speech_rate_wps = features["speech_rate_wps"]
-
-                try:
-                    segment.audio_slice_path = save_audio_slice(
-                        audio=audio_array,
-                        start=segment.start,
-                        end=segment.end,
-                        output_dir=Path("temp") / "audio_slices" / lecture_id,
-                        segment_index=index,
-                        sample_rate=16000,
-                    )
-                except ValueError:
-                    segment.audio_slice_path = None
-
-        # 2. Assign clip-level acoustic stats BEFORE reliability evaluation runs
-        if acoustic_stats is not None and result.status == "success":
-            result.acoustic_stats = acoustic_stats
-
-        # 3. Post-processing stages (never run on non-success ASR outputs)
+        # Post-processing stages (never run on non-success outputs)
         if result.status == "success":
             # A. Optional NLP extraction & segment language tagging (--no-nlp skips cleanly)
             if use_nlp and result.segments:
@@ -265,78 +271,95 @@ def process_file(
                         f"[WARN] Optional NLP extraction failed for {lecture_id}: {exc}"
                     )
 
-            # B. Optional raw pass lookup / inline comparison (runs even if segments == [])
-            raw_dict: Optional[dict] = raw_output
-            if raw_dict is None and raw_dir is not None:
-                try:
-                    raw_dict = _load_raw_json(raw_dir, rel_path, lecture_id)
-                except Exception as exc:
-                    print(f"[WARN] Loading raw JSON failed for {lecture_id}: {exc}")
+            # Audio-specific post-processing: raw comparison, reliability, conflict detection
+            if isinstance(extractor, AudioExtractor):
+                # B. Optional raw pass lookup / inline comparison
+                raw_dict: Optional[dict] = raw_output
+                if raw_dict is None and raw_dir is not None:
+                    try:
+                        raw_dict = _load_raw_json(raw_dir, rel_path, lecture_id)
+                    except Exception as exc:
+                        print(f"[WARN] Loading raw JSON failed for {lecture_id}: {exc}")
 
-            if raw_dict is None and compare_raw and use_preprocess:
+                if raw_dict is None and compare_raw and use_preprocess:
+                    try:
+                        raw_audio = load_audio_ffmpeg(audio_path)
+                        if model_lock is not None:
+                            with model_lock:
+                                raw_res = transcribe_audio(
+                                    audio_path=audio_path,
+                                    model=model,
+                                    model_name=model_name,
+                                    device=device,
+                                    compute_type=compute_type,
+                                    beam_size=beam_size,
+                                    vad_filter=vad_filter,
+                                    preprocessed=False,
+                                    audio_array=raw_audio,
+                                    lecture_id=lecture_id,
+                                )
+                        else:
+                            raw_res = transcribe_audio(
+                                audio_path=audio_path,
+                                model=model,
+                                model_name=model_name,
+                                device=device,
+                                compute_type=compute_type,
+                                beam_size=beam_size,
+                                vad_filter=vad_filter,
+                                preprocessed=False,
+                                audio_array=raw_audio,
+                                lecture_id=lecture_id,
+                            )
+                        if raw_res.status == "success":
+                            raw_dict = raw_res.model_dump()
+                    except Exception as exc:
+                        print(
+                            f"[WARN] Raw comparison pass failed for {lecture_id}: {exc}"
+                        )
+
+                # C. Reliability + Confidence + Null enforcement (decoupled from src.nlp.extract)
+                pass_agreement_map = {}
+                if raw_dict is not None:
+                    try:
+                        pass_agreement_map = compute_pass_agreement_map(
+                            raw_dict,
+                            result.model_dump(),
+                        )
+                    except Exception as exc:
+                        print(
+                            f"[WARN] Pass agreement calculation failed for {lecture_id}: {exc}"
+                        )
+
                 try:
-                    raw_audio = load_audio_ffmpeg(audio_path)
-                    raw_res = transcribe_audio(
-                        audio_path=audio_path,
-                        model=model,
-                        model_name=model_name,
-                        device=device,
-                        compute_type=compute_type,
-                        beam_size=beam_size,
-                        vad_filter=vad_filter,
-                        preprocessed=False,
-                        audio_array=raw_audio,
-                        lecture_id=lecture_id,
+                    result = evaluate_lecture_output(
+                        result,
+                        run_nlp=False,
+                        pass_agreement_map=pass_agreement_map or None,
                     )
-                    if raw_res.status == "success":
-                        raw_dict = raw_res.model_dump()
                 except Exception as exc:
                     print(
-                        f"[WARN] Raw comparison pass failed for {lecture_id}: {exc}"
+                        f"[WARN] Optional reliability/confidence evaluation failed "
+                        f"for {lecture_id}: {exc}"
                     )
 
-            # C. Reliability + Confidence + Null enforcement (decoupled from src.nlp.extract)
-            pass_agreement_map = {}
-            if raw_dict is not None:
+                # D. Conflict detection (raw vs. preprocessed + glossary vs. suspected errors)
                 try:
-                    pass_agreement_map = compute_pass_agreement_map(
-                        raw_dict,
-                        result.model_dump(),
+                    raw_conflicts = detect_all_conflicts(
+                        primary_output=result.model_dump(),
+                        raw_output=raw_dict,
+                    )
+                    result.conflicts = [
+                        ConflictRecord.model_validate(c) for c in raw_conflicts
+                    ]
+                    result.review_required = (
+                        any(s.status == "needs_review" for s in result.segments)
+                        or bool(result.conflicts)
                     )
                 except Exception as exc:
                     print(
-                        f"[WARN] Pass agreement calculation failed for {lecture_id}: {exc}"
+                        f"[WARN] Optional conflict detection failed for {lecture_id}: {exc}"
                     )
-
-            try:
-                result = evaluate_lecture_output(
-                    result,
-                    run_nlp=False,
-                    pass_agreement_map=pass_agreement_map or None,
-                )
-            except Exception as exc:
-                print(
-                    f"[WARN] Optional reliability/confidence evaluation failed "
-                    f"for {lecture_id}: {exc}"
-                )
-
-            # D. Conflict detection (raw vs. preprocessed + glossary vs. suspected errors)
-            try:
-                raw_conflicts = detect_all_conflicts(
-                    primary_output=result.model_dump(),
-                    raw_output=raw_dict,
-                )
-                result.conflicts = [
-                    ConflictRecord.model_validate(c) for c in raw_conflicts
-                ]
-                result.review_required = (
-                    any(s.status == "needs_review" for s in result.segments)
-                    or bool(result.conflicts)
-                )
-            except Exception as exc:
-                print(
-                    f"[WARN] Optional conflict detection failed for {lecture_id}: {exc}"
-                )
 
     except Exception as exc:
         result = make_error_output(
@@ -354,7 +377,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "NEBULA CLI pipeline "
-            "(Raw -> Optional Preprocess -> ASR -> Features -> "
+            "(ExtractorRegistry -> Audio/Text Extraction -> "
             "Optional NLP -> Reliability/Confidence/Conflicts -> JSON)."
         )
     )
@@ -362,7 +385,7 @@ def main() -> None:
         "--input",
         type=Path,
         required=True,
-        help="Path to one audio file or a directory of audio clips.",
+        help="Path to one supported file or a directory of files.",
     )
     parser.add_argument(
         "--output-dir",
@@ -404,21 +427,28 @@ def main() -> None:
         action="store_true",
         help="Disable built-in Silero VAD filtering.",
     )
-
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Number of worker threads for batch processing (default: 1).",
+    )
     args = parser.parse_args()
 
+    workers = max(1, args.workers)
     use_preprocess = not args.no_preprocess
     db_path = Path("data") / "nebula.db"
     initialize_database(db_path)
     use_nlp = not args.no_nlp
 
-    audio_files = collect_audio_files(args.input)
+    registry = build_default_registry()
+    input_files = collect_input_files(args.input, registry)
 
-    if not audio_files:
+    if not input_files:
         fallback = make_error_output(
             lecture_id=args.input.stem or "empty_input",
             audio_file=args.input.name or str(args.input),
-            error_msg=f"No supported audio files found in: {args.input}",
+            error_msg=f"No supported files found in: {args.input}",
             preprocessed=use_preprocess,
         )
         out_path = args.output_dir / f"{fallback.lecture_id}_error.json"
@@ -429,37 +459,43 @@ def main() -> None:
     mode = "PREPROCESSED" if use_preprocess else "RAW (no-preprocess)"
     nlp_mode = "ON" if use_nlp else "OFF (--no-nlp)"
 
-    print(
-        f"Mode: {mode} | NLP: {nlp_mode} | "
-        f"Loading faster-whisper '{args.model}' "
-        f"({args.device}, {args.compute_type})..."
-    )
+    needs_whisper = any(AudioExtractor.supports(p) for p in input_files)
+    model = None
 
-    try:
-        model = WhisperModel(
-            args.model,
-            device=args.device,
-            compute_type=args.compute_type,
+    if needs_whisper:
+        print(
+            f"Mode: {mode} | NLP: {nlp_mode} | "
+            f"Loading faster-whisper '{args.model}' "
+            f"({args.device}, {args.compute_type})..."
         )
-    except Exception as exc:
-        for audio_path in audio_files:
-            rel_path = (
-                audio_path.relative_to(args.input)
-                if args.input.is_dir()
-                else Path(audio_path.name)
-            )
-            out_path = args.output_dir / rel_path.with_suffix(".json")
 
-            err_result = make_error_output(
-                lecture_id=audio_path.stem,
-                audio_file=audio_path.name,
-                error_msg=f"Model initialization failed: {exc}",
-                preprocessed=use_preprocess,
+        try:
+            model = WhisperModel(
+                args.model,
+                device=args.device,
+                compute_type=args.compute_type,
             )
-            save_output(err_result, out_path)
-            print(f"  [ERROR] {err_result.error} -> {out_path}")
+        except Exception as exc:
+            for file_path in input_files:
+                rel_path = (
+                    file_path.relative_to(args.input)
+                    if args.input.is_dir()
+                    else Path(file_path.name)
+                )
+                out_path = args.output_dir / rel_path.with_suffix(".json")
 
-        return
+                err_result = make_error_output(
+                    lecture_id=file_path.stem,
+                    audio_file=file_path.name,
+                    error_msg=f"Model initialization failed: {exc}",
+                    preprocessed=use_preprocess,
+                )
+                save_output(err_result, out_path)
+                print(f"  [ERROR] {err_result.error} -> {out_path}")
+
+            return
+    else:
+        print(f"Mode: {mode} | NLP: {nlp_mode} | Text-only batch (skipping Whisper load)...")
 
     glossary = load_glossary() if use_nlp else None
     vad_filter = not args.no_vad
@@ -467,42 +503,17 @@ def main() -> None:
     ok_count = 0
     err_count = 0
 
-    for audio_path in audio_files:
-        rel_path = (
-            audio_path.relative_to(args.input)
-            if args.input.is_dir()
-            else Path(audio_path.name)
-        )
-        lecture_id = audio_path.stem
-        out_path = args.output_dir / rel_path.with_suffix(".json")
-
-        print(f"Processing [{mode}]: {rel_path.as_posix()}")
-
-        result = process_file(
-            audio_path=audio_path,
-            model=model,
-            output_path=out_path,
-            lecture_id=lecture_id,
-            use_preprocess=use_preprocess,
-            model_name=args.model,
-            device=args.device,
-            compute_type=args.compute_type,
-            beam_size=args.beam_size,
-            vad_filter=vad_filter,
-            use_nlp=use_nlp,
-            glossary=glossary,
-            raw_dir=args.raw_dir,
-            compare_raw=args.compare_raw,
-            rel_path=rel_path,
-        )
-
+    def _finalize_result(
+        result: LectureOutput,
+        lecture_id: str,
+        out_path: Path,
+    ) -> bool:
         try:
             save_lecture(result, db_path)
         except Exception as exc:
             print(f"  [WARN] SQLite save failed for {lecture_id}: {exc}")
 
         if result.status == "success":
-            ok_count += 1
             snr = (
                 f"{result.acoustic_stats.estimated_snr_db:.1f}dB"
                 if result.acoustic_stats
@@ -517,9 +528,100 @@ def main() -> None:
                 f"conflicts={len(result.conflicts)}, "
                 f"review_required={result.review_required} -> {out_path}"
             )
-        else:
-            err_count += 1
-            print(f"  [ERROR] {result.error} -> {out_path}")
+            return True
+
+        print(f"  [ERROR] {result.error} -> {out_path}")
+        return False
+
+    if workers == 1:
+        for file_path in input_files:
+            rel_path = (
+                file_path.relative_to(args.input)
+                if args.input.is_dir()
+                else Path(file_path.name)
+            )
+            lecture_id = file_path.stem
+            out_path = args.output_dir / rel_path.with_suffix(".json")
+
+            print(f"Processing [{mode}]: {rel_path.as_posix()}")
+
+            result = process_file(
+                audio_path=file_path,
+                model=model,
+                output_path=out_path,
+                lecture_id=lecture_id,
+                use_preprocess=use_preprocess,
+                model_name=args.model,
+                device=args.device,
+                compute_type=args.compute_type,
+                beam_size=args.beam_size,
+                vad_filter=vad_filter,
+                use_nlp=use_nlp,
+                glossary=glossary,
+                raw_dir=args.raw_dir,
+                compare_raw=args.compare_raw,
+                rel_path=rel_path,
+                registry=registry,
+                model_lock=MODEL_LOCK,
+            )
+
+            if _finalize_result(result, lecture_id, out_path):
+                ok_count += 1
+            else:
+                err_count += 1
+    else:
+        print(f"Running batch with {workers} worker threads (Whisper inference locked)...")
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            future_map = {}
+            for file_path in input_files:
+                rel_path = (
+                    file_path.relative_to(args.input)
+                    if args.input.is_dir()
+                    else Path(file_path.name)
+                )
+                lecture_id = file_path.stem
+                out_path = args.output_dir / rel_path.with_suffix(".json")
+
+                fut = executor.submit(
+                    process_file,
+                    audio_path=file_path,
+                    model=model,
+                    output_path=out_path,
+                    lecture_id=lecture_id,
+                    use_preprocess=use_preprocess,
+                    model_name=args.model,
+                    device=args.device,
+                    compute_type=args.compute_type,
+                    beam_size=args.beam_size,
+                    vad_filter=vad_filter,
+                    use_nlp=use_nlp,
+                    glossary=glossary,
+                    raw_dir=args.raw_dir,
+                    compare_raw=args.compare_raw,
+                    rel_path=rel_path,
+                    registry=registry,
+                    model_lock=MODEL_LOCK,
+                )
+                future_map[fut] = (file_path, rel_path, lecture_id, out_path)
+
+            for fut in as_completed(future_map):
+                file_path, rel_path, lecture_id, out_path = future_map[fut]
+                print(f"Completed [{mode}]: {rel_path.as_posix()}")
+                try:
+                    result = fut.result()
+                except Exception as exc:
+                    result = make_error_output(
+                        lecture_id=lecture_id,
+                        audio_file=file_path.name,
+                        error_msg=str(exc),
+                        preprocessed=use_preprocess,
+                    )
+                    save_output(result, out_path)
+
+                if _finalize_result(result, lecture_id, out_path):
+                    ok_count += 1
+                else:
+                    err_count += 1
 
     print(
         f"\nDone ({mode}): "
