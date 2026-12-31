@@ -340,7 +340,6 @@ Evaluated on `32` UTF-8 ground-truth JSONs in `data/labels/` (`TOTAL FILES: 32 |
 
 ## Week 4 Reproduction Commands
 
-```powershell
 # 1. Run full automated test suite
 python -m pytest -v
 
@@ -355,3 +354,31 @@ python -m src.eval.eval_reliability --pred-dir outputs/w4_checked --eval-csv out
 
 # 5. Launch the Human-in-the-Loop Streamlit Review UI
 streamlit run app/streamlit_app.py
+
+### 1. Modular Multi-Input Extraction (`src/extractors/`)
+- **`BaseExtractor` & `ExtractorRegistry` (`src/extractors/base.py`):** Abstract extractor interface and extension-based router (`is_supported()`, `get_extractor()`) so new formats can be plugged in without modifying `pipeline.py`.
+- **`AudioExtractor` (`src/extractors/audio.py`):** Wraps NEBULA's preprocessing, `faster-whisper` ASR, per-segment acoustic features, audio slicing, and reliability hooks while returning the unified `LectureOutput` schema.
+- **`TextExtractor` (`src/extractors/text.py`):** Parses `.txt` and `.md` lecture transcripts/notes into paragraph-level `Segment` objects and returns a valid `LectureOutput`, allowing downstream NLP and verification stages to work unchanged.
+- **`pipeline.py`:** Routes all inputs through `build_default_registry()` instead of hardcoded audio extensions, lazy-loads `WhisperModel` only when audio files are present, and emits a valid `status="error"` JSON for unsupported extensions.
+
+### 2. Streaming Partial Results (`src/asr/transcribe.py`, `app/streamlit_app.py`)
+- **`transcribe_stream()`:** Uses `faster-whisper`'s lazy segment generator to yield incremental `metadata` (detected language, probability, duration), `segment`, and final `result` (`LectureOutput`) events while keeping `transcribe_audio()` 100% backward-compatible.
+- **Streamlit Live Progress UI (`app/streamlit_app.py`):** Displays detected language, a live progress bar, and timestamped transcript segments inside `st.status(...)` as decoding runs, followed by the Review Queue, Conflicts & Evidence, and always-visible **Download JSON** export.
+
+### 3. Concurrency & Pipeline Optimization
+- **Per-Segment `ThreadPoolExecutor` (`src/extractors/audio.py`):** Runs independent per-segment acoustic feature extraction and WAV slicing in parallel while preserving original segment ordering and isolating per-segment errors.
+- **Batch Concurrency (`--workers N` in `pipeline.py`):** Optional multi-threaded batch execution (`default=1`). File I/O and preprocessing overlap across threads while `WhisperModel` inference is serialized behind `MODEL_LOCK` and SQLite writes remain on the main thread.
+
+### Reproduction Commands
+
+# 1. Process a text/markdown file via TextExtractor (skips Whisper load)
+python pipeline.py --input README.md --output-dir outputs/test_text --no-preprocess
+
+# 2. Run concurrent batch processing with 2 worker threads
+python pipeline.py --input data/raw/hi --output-dir outputs/test_workers --workers 2 --no-preprocess
+
+# 3. Launch live-streaming Streamlit HITL Review UI
+streamlit run app/streamlit_app.py
+
+# 4. Run full automated test suite (116 tests)
+python -m pytest -v
