@@ -1,319 +1,7 @@
 import json
-from pathlib import Path
-
-import streamlit as st
-import sys
-from pathlib import Path
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
-# Now your src.* imports will work regardless of how Streamlit is launched
-from src.db.storage import (
-
-    DEFAULT_DB_PATH,
-    get_lectures,
-    get_segments,
-    update_segment_review,
-    get_segment_evidence,
-)
-
-st.set_page_config(
-    page_title="NEBULA | Lecture Review",
-    page_icon="🎧",
-    layout="wide",
-)
-
-st.title("NEBULA — Lecture Intelligence")
-st.caption("Human-in-the-loop audio transcription review")
-
-DB_PATH = DEFAULT_DB_PATH
-
-
-@st.cache_data(ttl=5)
-def load_lectures():
-    return get_lectures(DB_PATH)
-
-
-@st.cache_data(ttl=5)
-def load_segments(lecture_id):
-    return get_segments(lecture_id, DB_PATH)
-
-
-lectures = load_lectures()
-
-if not lectures:
-    st.warning("No lectures found in the database.")
-    st.info("Run the audio pipeline first to populate SQLite.")
-    st.stop()
-
-lecture_ids = [item["lecture_id"] for item in lectures]
-
-selected_lecture = st.sidebar.selectbox(
-    "Select lecture",
-    lecture_ids,
-)
-
-lecture = next(
-    item for item in lectures
-    if item["lecture_id"] == selected_lecture
-)
-
-st.subheader(f"Lecture: {selected_lecture}")
-
-col1, col2, col3 = st.columns(3)
-col1.metric("Language", lecture.get("detected_language") or "Unknown")
-col2.metric("Processing status", lecture.get("status", "Unknown"))
-col3.metric(
-    "Preprocessed",
-    "Yes" if lecture.get("preprocessed") else "No",
-)
-
-segments = load_segments(selected_lecture)
-
-if not segments:
-    st.warning("No segments found for this lecture.")
-    st.stop()
-
-# Load conflict/evidence information from the SQLite evidence extension.
-evidence_by_id = {}
-
-for segment in segments:
-    segment_id = segment.get("id")
-    if segment_id is not None:
-        try:
-            evidence_by_id[segment_id] = get_segment_evidence(
-                segment_id,
-                DB_PATH,
-            )
-        except Exception:
-            evidence_by_id[segment_id] = None
-
-
-# Reviewer status filter.
-review_filter = st.sidebar.selectbox(
-    "Reviewer status filter",
-    ["Needs review / Pending", "All segments", "Verified", "Accepted"],
-)
-
-if review_filter == "Needs review / Pending":
-    visible_segments = [
-        s for s in segments
-        if s.get("status") in ("pending", "needs_review")
-    ]
-elif review_filter == "Verified":
-    visible_segments = [
-        s for s in segments if s.get("status") == "verified"
-    ]
-elif review_filter == "Accepted":
-    visible_segments = [
-        s for s in segments if s.get("status") == "accepted"
-    ]
-else:
-    visible_segments = segments
-
-st.write(
-    f"Showing {len(visible_segments)} of {len(segments)} segments."
-)
-
-# Final Verified JSON export.
-verified_segments = [
-    s for s in segments
-    if s.get("status") in ("accepted", "verified")
-]
-st.write(f"{len(verified_segments)} verified segments available for export.")
-
-verified_export = {
-    "lecture_id": selected_lecture,
-    "detected_language": lecture.get("detected_language"),
-    "total_verified_segments": len(verified_segments),
-    "segments": [],
-}
-
-for segment in verified_segments:
-    segment_id = segment.get("id")
-    evidence_data = evidence_by_id.get(segment_id) if segment_id is not None else None
-
-    verified_export["segments"].append({
-        "segment_index": segment.get("segment_index"),
-        "start": segment.get("start"),
-        "end": segment.get("end"),
-        "text": segment.get("text"),
-        "review_status": segment.get("status"),
-        "confidence_score": segment.get("confidence_score"),
-        "validation_status": segment.get("validation_status"),
-        "conflicts": (
-            evidence_data.get("conflicts", [])
-            if evidence_data else []
-        ),
-        "evidence": (
-            evidence_data.get("evidence", {})
-            if evidence_data else {}
-        ),
-        "pass_source": (
-            evidence_data.get("pass_source")
-            if evidence_data else None
-        ),
-    })
-
-st.divider()
-st.subheader("Final Verified JSON")
-
-st.write(
-    f"{len(verified_segments)} verified segments available for export."
-)
-
-st.download_button(
-    label="Download Final Verified JSON",
-    data=json.dumps(verified_export, ensure_ascii=False, indent=2),
-    file_name=f"{selected_lecture}_final_verified.json",
-    mime="application/json",
-    disabled=len(verified_segments) == 0,
-)
-
-st.divider()
-st.subheader("Segment Review")
-
-for segment in visible_segments:
-    index = segment["segment_index"]
-    segment_id = segment.get("id")
-    evidence_data = (
-        evidence_by_id.get(segment_id)
-        if segment_id is not None else None
-    ) or {}
-
-    with st.container(border=True):
-        st.markdown(
-            f"### Segment {index + 1} "
-            f"({segment['start']:.2f}s – {segment['end']:.2f}s)"
-        )
-
-        # Confidence and validation are deliberately separate.
-        confidence_col, validation_col, review_col = st.columns(3)
-
-        confidence = segment.get("confidence_score")
-        confidence_col.metric(
-            "Confidence",
-            f"{confidence:.3f}" if isinstance(confidence, (int, float))
-            else "Not available",
-        )
-
-        validation_status = segment.get("validation_status")
-        validation_col.metric(
-            "Validation status",
-            str(validation_status) if validation_status is not None
-            else "Not available",
-        )
-
-        review_col.write(
-            f"**Reviewer status:** {segment.get('status', 'Unknown')}"
-        )
-
-        quality = segment.get("quality_score")
-        st.write(
-            f"**Audio quality:** {quality:.2f}"
-            if isinstance(quality, (int, float))
-            else "**Audio quality:** Not available"
-        )
-
-        if segment.get("flag_reason"):
-            st.warning(segment["flag_reason"])
-
-        # Conflict and evidence displayed side by side.
-        conflict_col, evidence_col = st.columns(2)
-
-        conflicts = evidence_data.get("conflicts", [])
-        evidence = evidence_data.get("evidence", {})
-        pass_source = evidence_data.get("pass_source")
-
-        with conflict_col:
-            st.markdown("**Conflicts**")
-            if conflicts:
-                st.json(conflicts)
-            else:
-                st.caption("No conflict data recorded.")
-
-        with evidence_col:
-            st.markdown("**Evidence**")
-            if evidence:
-                st.json(evidence)
-            else:
-                st.caption("No evidence data recorded.")
-
-            if pass_source:
-                st.caption(f"Pass source: {pass_source}")
-
-        # Play the exact saved audio slice.
-        audio_path = segment.get("audio_slice_path")
-
-        if audio_path:
-            audio_file = Path(audio_path)
-
-            if not audio_file.is_absolute():
-                audio_file = Path.cwd() / audio_file
-
-            if audio_file.is_file():
-                st.audio(str(audio_file), format="audio/wav")
-            else:
-                st.error(f"Audio slice not found: {audio_file}")
-        else:
-            st.warning("No saved audio slice is available.")
-
-        corrected_text = st.text_area(
-            "Transcript",
-            value=segment.get("text") or "",
-            key=f"text_{selected_lecture}_{index}",
-            height=100,
-        )
-
-        review_statuses = [
-            "pending",
-            "needs_review",
-            "accepted",
-            "verified",
-        ]
-
-        current_status = segment.get("status", "pending")
-
-        decision = st.selectbox(
-            "Reviewer decision",
-            review_statuses,
-            index=(
-                review_statuses.index(current_status)
-                if current_status in review_statuses
-                else 0
-            ),
-            key=f"status_{selected_lecture}_{index}",
-        )
-
-        if st.button(
-            "Save review",
-            key=f"save_{selected_lecture}_{index}",
-        ):
-            try:
-                update_segment_review(
-                    lecture_id=selected_lecture,
-                    segment_index=index,
-                    corrected_text=corrected_text,
-                    status=decision,
-                    flag_reason=segment.get("flag_reason"),
-                    db_path=DB_PATH,
-                )
-
-                load_segments.clear()
-                load_lectures.clear()
-
-                st.success("Review saved to SQLite.")
-                st.rerun()
-
-            except Exception as error:
-                st.error(f"Could not save review: {error}")
-import inspect
 import os
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Optional
 
@@ -323,6 +11,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.asr.transcribe import load_audio_ffmpeg, transcribe_stream  # noqa: E402
+from src.audio.features import extract_segment_features  # noqa: E402
+from src.audio.slicer import save_audio_slice  # noqa: E402
+from src.reliability.check import evaluate_lecture_output  # noqa: E402
 from src.schema import LectureOutput  # noqa: E402
 
 SUPPORTED_AUDIO_TYPES = [
@@ -338,7 +30,8 @@ SUPPORTED_AUDIO_TYPES = [
 ]
 
 st.set_page_config(
-    page_title="Multilingual Lecture Intelligence G   NEBULA",
+    page_title="Multilingual Lecture Intelligence — NEBULA",
+    page_icon="🎧",
     layout="wide",
 )
 
@@ -370,8 +63,12 @@ def _confidence_band(score: Optional[float]) -> str:
     return "LOW"
 
 
-def _load_lecture_into_state(lecture: LectureOutput, source_key: str) -> None:
-    if st.session_state.get("loaded_source_key") == source_key:
+def _load_lecture_into_state(
+    lecture: LectureOutput,
+    source_key: str,
+    force: bool = False,
+) -> None:
+    if not force and st.session_state.get("loaded_source_key") == source_key:
         return
     st.session_state["loaded_source_key"] = source_key
     st.session_state["lecture_data"] = lecture.model_dump()
@@ -389,61 +86,122 @@ def _find_output_jsons() -> list[Path]:
     return sorted(outputs_dir.rglob("*.json"))
 
 
-def _run_pipeline_on_uploaded_audio(
+def _run_streaming_transcription(
     uploaded_file,
     model_name: str,
     beam_size: int,
     use_preprocess: bool,
-    compare_raw: bool,
     status_box,
-) -> LectureOutput:
-    from pipeline import process_file
-
-    t0 = time.perf_counter()
-    status_box.write(f"1/3 Loading `faster-whisper` ({model_name}, int8)...")
-    model = _get_whisper_model(model_name=model_name)
-    t1 = time.perf_counter()
-    status_box.write(f"Model ready in {t1 - t0:.1f}s.")
+) -> Optional[LectureOutput]:
+    from pipeline import run_preprocess
 
     suffix = Path(uploaded_file.name).suffix or ".wav"
     lecture_id = Path(uploaded_file.name).stem
     work_dir = Path(tempfile.mkdtemp(prefix="nebula_ui_"))
     audio_path = work_dir / f"{lecture_id}{suffix}"
-    out_json_path = work_dir / f"{lecture_id}.json"
     audio_path.write_bytes(uploaded_file.getvalue())
 
-    status_box.write(
-        f"2/3 Running pipeline (preprocess={use_preprocess}, beam_size={beam_size}, "
-        f"compare_raw={compare_raw})..."
-    )
+    status_box.write(f"Loading `faster-whisper` ({model_name}, int8)...")
+    model = _get_whisper_model(model_name=model_name)
 
-    kwargs = {
-        "audio_path": audio_path,
-        "model": model,
-        "output_path": out_json_path,
-        "lecture_id": lecture_id,
-        "use_preprocess": use_preprocess,
-    }
-    sig = inspect.signature(process_file)
-    if "model_name" in sig.parameters:
-        kwargs["model_name"] = model_name
-    if "beam_size" in sig.parameters:
-        kwargs["beam_size"] = beam_size
-    if "compare_raw" in sig.parameters:
-        kwargs["compare_raw"] = compare_raw
+    audio_array = None
+    acoustic_stats = None
+    if use_preprocess:
+        status_box.write("Running audio preprocessing...")
+        with tempfile.TemporaryDirectory(prefix="nebula_prep_") as tmp_dir:
+            audio_array, acoustic_stats = run_preprocess(audio_path, Path(tmp_dir))
+    else:
+        audio_array = load_audio_ffmpeg(audio_path)
 
-    result = process_file(**kwargs)
-    t2 = time.perf_counter()
-    status_box.write(f"3/3 Finished in {t2 - t1:.1f}s (total {t2 - t0:.1f}s).")
-    return result
+    # Live progress placeholders inside st.status
+    lang_box = st.empty()
+    progress_bar = st.progress(0.0)
+    live_area = st.container()
+
+    duration = 1.0
+    final_output: Optional[LectureOutput] = None
+
+    for event in transcribe_stream(
+        audio_path=audio_path,
+        model=model,
+        model_name=model_name,
+        beam_size=beam_size,
+        preprocessed=use_preprocess,
+        audio_array=audio_array,
+        lecture_id=lecture_id,
+    ):
+        event_type = event.get("type")
+
+        if event_type == "metadata":
+            lang = event.get("detected_language") or "unknown"
+            prob = event.get("language_probability")
+            prob_str = f"{prob:.2%}" if prob is not None else "N/A"
+            duration = event.get("duration_sec") or 1.0
+            lang_box.info(
+                f"**Detected Language:** `{lang.upper()}` (confidence: {prob_str}) "
+                f"| **Duration:** {duration:.1f}s"
+            )
+
+        elif event_type == "segment":
+            seg = event["segment"]
+            progress = min(max(seg.end / duration, 0.0), 1.0)
+            progress_bar.progress(progress)
+            live_area.markdown(f"**[{seg.start:.2f}s – {seg.end:.2f}s]** {seg.text}")
+
+        elif event_type == "result":
+            final_output = event["output"]
+            progress_bar.progress(1.0)
+
+    # Attach acoustic stats, per-segment slices, and reliability/confidence scores
+    if final_output is not None and final_output.status == "success":
+        if acoustic_stats is not None:
+            final_output.acoustic_stats = acoustic_stats
+
+        if audio_array is not None:
+            audio_duration = len(audio_array) / 16000.0
+            slice_dir = Path("temp") / "audio_slices" / lecture_id
+            for index, seg in enumerate(final_output.segments, start=1):
+                if seg.end <= seg.start or seg.start >= audio_duration:
+                    continue
+                try:
+                    feats = extract_segment_features(
+                        audio=audio_array,
+                        start=seg.start,
+                        end=seg.end,
+                        text=seg.text or "",
+                        sample_rate=16000,
+                    )
+                    seg.acoustic_stats = feats["acoustic_stats"]
+                    seg.zcr = feats["zcr"]
+                    seg.speech_rate_wps = feats["speech_rate_wps"]
+                except Exception:
+                    pass
+                try:
+                    seg.audio_slice_path = save_audio_slice(
+                        audio=audio_array,
+                        start=seg.start,
+                        end=seg.end,
+                        output_dir=slice_dir,
+                        segment_index=index,
+                        sample_rate=16000,
+                    )
+                except Exception:
+                    seg.audio_slice_path = None
+
+        try:
+            final_output = evaluate_lecture_output(final_output, run_nlp=True)
+        except Exception as exc:
+            st.warning(f"Optional reliability/NLP check skipped: {exc}")
+
+    return final_output
 
 
 # --- Header ---
 st.title("Multilingual Lecture Intelligence")
-st.subheader("NEBULA G   Human-in-the-Loop Verification UI")
+st.subheader("NEBULA — Human-in-the-Loop Verification UI")
 st.caption(
-    "Upload a lecture audio file or load a processed JSON to inspect confidence separately "
-    "from validation, compare conflicts side by side, edit/approve segments, and export Final Verified JSON."
+    "Upload a lecture audio file for live streaming transcription or load a processed JSON "
+    "to inspect confidence separately from validation, review conflicts, and export Final Verified JSON."
 )
 
 # --- Sidebar: Load Audio or JSON ---
@@ -479,38 +237,33 @@ with st.sidebar:
             value=True,
             help="Uncheck for faster raw transcription.",
         )
-        compare_raw = st.checkbox(
-            "Compare Raw vs. Preprocessed (2+  slower)",
-            value=False,
-            help="Runs Whisper twice to detect two-pass conflicts.",
-        )
 
         if audio_upload is not None:
             st.audio(audio_upload)
             if st.button("Process Audio", type="primary", use_container_width=True):
-                with st.status(f"Processing {audio_upload.name}...", expanded=True) as status_box:
+                with st.status("Transcribing lecture...", expanded=True) as status:
                     try:
-                        result = _run_pipeline_on_uploaded_audio(
+                        result = _run_streaming_transcription(
                             audio_upload,
                             model_name=model_name,
                             beam_size=1 if fast_decode else 5,
                             use_preprocess=use_preprocess,
-                            compare_raw=compare_raw,
-                            status_box=status_box,
+                            status_box=status,
                         )
-                        if result.status != "success":
-                            status_box.update(label="Processing failed", state="error")
-                            st.error(f"Pipeline returned error: {result.error}")
+                        if result is None or result.status != "success":
+                            status.update(label="Transcription failed", state="error")
+                            err_msg = result.error if result else "No output returned"
+                            st.error(f"Pipeline returned error: {err_msg}")
                         else:
                             source_key = (
                                 f"audio:{audio_upload.name}:{audio_upload.size}"
-                                f":{model_name}:{fast_decode}:{use_preprocess}:{compare_raw}"
+                                f":{model_name}:{fast_decode}:{use_preprocess}"
                             )
-                            _load_lecture_into_state(result, source_key)
-                            status_box.update(label="Processing complete!", state="complete")
+                            _load_lecture_into_state(result, source_key, force=True)
+                            status.update(label="Transcription complete!", state="complete")
                             st.rerun()
                     except Exception as exc:
-                        status_box.update(label="Processing error", state="error")
+                        status.update(label="Transcription error", state="error")
                         st.error(f"Audio processing failed: {exc}")
     else:
         uploaded_json = st.file_uploader("Upload LectureOutput JSON", type=["json"])
@@ -559,13 +312,35 @@ flagged_indices = [
 ]
 accepted_count = sum(1 for s in segments if s.get("status") == "accepted")
 
-# --- Top Summary Metrics ---
-m1, m2, m3, m4, m5 = st.columns(5)
-m1.metric("Lecture ID", data.get("lecture_id", "G  "))
-m2.metric("Language", str(data.get("detected_language") or "G  ").upper())
+# Prepare validated JSON payload once for both top bar and Export tab
+data["review_required"] = len(flagged_indices) > 0
+validation_error: Optional[str] = None
+try:
+    validated_output = LectureOutput.model_validate(data)
+    export_json = validated_output.model_dump_json(indent=2)
+    export_filename = f"{validated_output.lecture_id}_verified.json"
+except Exception as exc:
+    validation_error = str(exc)
+    export_json = json.dumps(data, indent=2, ensure_ascii=False)
+    export_filename = f"{data.get('lecture_id', 'lecture')}_verified.json"
+
+# --- Top Summary Metrics + Always-Visible Download Button ---
+m1, m2, m3, m4, m5, m6 = st.columns([1.2, 0.9, 1.2, 1.0, 0.9, 1.5])
+m1.metric("Lecture ID", data.get("lecture_id", "—"))
+m2.metric("Language", str(data.get("detected_language") or "—").upper())
 m3.metric("Auto/Verified Accepted", f"{accepted_count}/{len(segments)}")
 m4.metric("Pending Review", len(flagged_indices))
 m5.metric("Conflicts", len(conflicts))
+with m6:
+    st.download_button(
+        label="Download JSON",
+        data=export_json.encode("utf-8"),
+        file_name=export_filename,
+        mime="application/json",
+        type="primary",
+        use_container_width=True,
+        key="download_json_top",
+    )
 
 tab_review, tab_conflicts, tab_export = st.tabs(
     [
@@ -596,7 +371,7 @@ with tab_review:
         is_approved = status == "accepted" and idx not in editing_indices
 
         with st.container(border=True):
-            st.subheader(f"Segment #{idx + 1}  [{start:.2f}s G   {end:.2f}s]")
+            st.subheader(f"Segment #{idx + 1}  [{start:.2f}s – {end:.2f}s]")
 
             # Display Confidence SEPARATELY from Validation Status
             col_conf, col_val = st.columns(2)
@@ -622,7 +397,7 @@ with tab_review:
                     st.write("Terminology Suggestions:")
                     for sug in seg["terminology_suggestions"]:
                         st.caption(
-                            f"G   `{sug.get('raw')}` G   **{sug.get('suggested_term')}** "
+                            f"• `{sug.get('raw')}` → **{sug.get('suggested_term')}** "
                             f"(score: {sug.get('score')})"
                         )
 
@@ -695,13 +470,13 @@ with tab_conflicts:
             c_start = conflict.get("start")
             c_end = conflict.get("end")
             ts_label = (
-                f"[{c_start:.2f}s G   {c_end:.2f}s]"
+                f"[{c_start:.2f}s – {c_end:.2f}s]"
                 if c_start is not None and c_end is not None
                 else "[timestamp N/A]"
             )
             with st.container(border=True):
                 st.markdown(
-                    f"**Conflict #{c_idx}** G   `{conflict.get('conflict_type')}` "
+                    f"**Conflict #{c_idx}** — `{conflict.get('conflict_type')}` "
                     f"| Severity: **{str(conflict.get('severity', 'medium')).upper()}** "
                     f"| {ts_label}"
                 )
@@ -722,6 +497,17 @@ with tab_conflicts:
 
 # --- Tab 3: Full Transcript & Export Final Verified JSON ---
 with tab_export:
+    st.subheader("Full Transcript")
+    if segments:
+        for idx, seg in enumerate(segments, start=1):
+            seg_text = seg.get("text") or f"*(null — {seg.get('null_reason') or 'unreadable'})*"
+            st.markdown(
+                f"**#{idx} [{seg.get('start', 0.0):.2f}s – {seg.get('end', 0.0):.2f}s]** {seg_text}"
+            )
+    else:
+        st.caption("No transcript segments available.")
+
+    st.divider()
     st.subheader("Export Final Verified JSON")
     remaining = sum(1 for s in segments if s.get("status") == "needs_review")
     if remaining > 0:
@@ -732,18 +518,16 @@ with tab_export:
     else:
         st.success("All segments verified! Ready to download Final Verified JSON.")
 
-    data["review_required"] = remaining > 0
-    try:
-        validated_output = LectureOutput.model_validate(data)
-        verified_json = validated_output.model_dump_json(indent=2)
-        st.download_button(
-            label="Download Final Verified JSON",
-            data=verified_json.encode("utf-8"),
-            file_name=f"{validated_output.lecture_id}_verified.json",
-            mime="application/json",
-            type="primary",
-        )
-        with st.expander("Preview Final Verified JSON"):
-            st.code(verified_json, language="json")
-    except Exception as exc:
-        st.error(f"Schema validation error before export: {exc}")
+    if validation_error:
+        st.warning(f"Schema validation warning (exporting raw JSON): {validation_error}")
+
+    st.download_button(
+        label="Download Final Verified JSON",
+        data=export_json.encode("utf-8"),
+        file_name=export_filename,
+        mime="application/json",
+        type="primary",
+        key="download_json_tab",
+    )
+    with st.expander("Preview Final Verified JSON"):
+        st.code(export_json, language="json")

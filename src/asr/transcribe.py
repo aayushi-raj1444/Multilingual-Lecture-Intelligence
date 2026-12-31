@@ -60,6 +60,7 @@ def _build_transcribe_kwargs(
         "beam_size": beam_size,
         "vad_filter": vad_filter,
     }
+
     try:
         params = inspect.signature(model.transcribe).parameters
         accepts_var_kw = any(
@@ -76,7 +77,119 @@ def _build_transcribe_kwargs(
         kwargs["task"] = "transcribe"
     if supports_cond:
         kwargs["condition_on_previous_text"] = condition_on_previous_text
+
     return kwargs
+
+
+def transcribe_stream(
+    audio_path: Path,
+    model=None,
+    model_name: str = "small",
+    device: str = "cpu",
+    compute_type: str = "int8",
+    beam_size: int = 5,
+    vad_filter: bool = True,
+    preprocessed: bool = False,
+    audio_array: Optional[np.ndarray] = None,
+    lecture_id: Optional[str] = None,
+    language: Optional[str] = None,
+    condition_on_previous_text: bool = True,
+):
+    """Yield incremental metadata, Segment objects, and final LectureOutput."""
+    path = Path(audio_path)
+    lec_id = lecture_id or path.stem
+
+    try:
+        if model is None:
+            model = WhisperModel(model_name, device=device, compute_type=compute_type)
+
+        waveform = audio_array if audio_array is not None else load_audio_ffmpeg(path)
+        waveform = np.ascontiguousarray(waveform, dtype=np.float32)
+
+        if waveform.ndim != 1:
+            raise ValueError(f"Expected 1-D mono waveform, got shape {waveform.shape}")
+        if waveform.size == 0:
+            raise ValueError(f"Audio waveform is empty: {path.name}")
+
+        kwargs = _build_transcribe_kwargs(
+            model=model,
+            language=language or None,
+            beam_size=beam_size,
+            vad_filter=vad_filter,
+            condition_on_previous_text=condition_on_previous_text,
+        )
+        raw_segments, info = model.transcribe(waveform, **kwargs)
+
+        raw_prob = getattr(info, "language_probability", None)
+        lang_prob = (
+            round(min(max(float(raw_prob), 0.0), 1.0), 4)
+            if raw_prob is not None
+            else None
+        )
+        raw_duration = getattr(info, "duration", None)
+        duration_sec = round(float(raw_duration), 2) if raw_duration is not None else None
+
+        # 2. Yield detected language & duration immediately
+        yield {
+            "type": "metadata",
+            "detected_language": getattr(info, "language", None),
+            "language_probability": lang_prob,
+            "duration_sec": duration_sec,
+        }
+
+        # 3. Yield each Segment lazily as it decodes
+        collected: list[Segment] = []
+        for s in raw_segments:
+            raw_lp = getattr(s, "avg_logprob", None)
+            raw_nsp = getattr(s, "no_speech_prob", None)
+            raw_cr = getattr(s, "compression_ratio", None)
+
+            seg = Segment(
+                start=max(0.0, round(float(s.start), 2)),
+                end=max(0.0, round(float(s.end), 2)),
+                text=s.text.strip(),
+                avg_logprob=round(float(raw_lp), 4) if raw_lp is not None else None,
+                no_speech_prob=round(float(raw_nsp), 4) if raw_nsp is not None else None,
+                compression_ratio=round(float(raw_cr), 4) if raw_cr is not None else None,
+            )
+            collected.append(seg)
+            yield {"type": "segment", "segment": seg}
+
+        metadata = ModelMetadata(
+            model_name=model_name,
+            device=device,
+            compute_type=compute_type,
+            beam_size=beam_size,
+            vad_filter=vad_filter,
+            language_mode="auto" if not language else language,
+            duration_sec=duration_sec,
+        )
+
+        # 4. Yield completed LectureOutput
+        yield {
+            "type": "result",
+            "output": LectureOutput(
+                lecture_id=lec_id,
+                audio_file=path.name,
+                preprocessed=preprocessed,
+                detected_language=getattr(info, "language", None),
+                language_probability=lang_prob,
+                model_metadata=metadata,
+                segments=collected,
+                status="success",
+            ),
+        }
+    except Exception as exc:
+        yield {
+            "type": "result",
+            "output": LectureOutput(
+                lecture_id=lec_id,
+                audio_file=path.name,
+                preprocessed=preprocessed,
+                status="error",
+                error=str(exc),
+            ),
+        }
 
 
 def transcribe_audio(
