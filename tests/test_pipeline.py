@@ -296,15 +296,14 @@ def test_pipeline_empty_zero_byte_file_writes_error_json(tmp_path: Path):
     reloaded = LectureOutput.model_validate_json(out_path.read_text(encoding="utf-8"))
     assert reloaded.status == "error"
 
-
 def test_pipeline_unsupported_extension_writes_error_json(tmp_path: Path):
-    """Non-audio file (.txt) returns status='error' JSON instead of crashing."""
-    text_file = tmp_path / "notes.txt"
-    text_file.write_text("not an audio file", encoding="utf-8")
+    """Unsupported file extension (.xyz) returns status='error' JSON instead of crashing."""
+    bad_file = tmp_path / "notes.xyz"
+    bad_file.write_text("not a supported file", encoding="utf-8")
     out_path = tmp_path / "out" / "notes.json"
 
     result = pipeline.process_file(
-        audio_path=text_file,
+        audio_path=bad_file,
         model=FakeWhisperModel(),
         output_path=out_path,
         lecture_id="notes",

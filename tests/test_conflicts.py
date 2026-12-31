@@ -351,8 +351,8 @@ def test_pipeline_no_nlp_error_safety_and_conflict_wiring(tmp_path, monkeypatch)
 
     # 3. Bad input still emits valid status="error" JSON without crashing
     monkeypatch.undo()
-    bad_file = tmp_path / "bad.md"
-    bad_file.write_text("not audio", encoding="utf-8")
+    bad_file = tmp_path / "bad.xyz"
+    bad_file.write_text("not supported", encoding="utf-8")
     err_res = pipeline.process_file(
         audio_path=bad_file,
         model=object(),
@@ -361,6 +361,7 @@ def test_pipeline_no_nlp_error_safety_and_conflict_wiring(tmp_path, monkeypatch)
         use_preprocess=False,
     )
     assert err_res.status == "error"
+
     assert err_res.segments == []
     assert err_res.conflicts == []
     saved = LectureOutput.model_validate_json(
