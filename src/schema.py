@@ -86,6 +86,10 @@ class ConflictRecord(BaseModel):
 
 
 class LectureOutput(BaseModel):
+    # ... existing Week 1/2/3 fields ...
+    template: Optional[str] = None
+    route: Literal["AUTO_ACCEPT", "HUMAN_REVIEW"] = "AUTO_ACCEPT"
+    route_reasons: List[str] = Field(default_factory=list)
     """Top-level v1 JSON contract for NEBULA."""
     lecture_id: str
     audio_file: str

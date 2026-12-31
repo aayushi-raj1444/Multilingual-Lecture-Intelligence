@@ -35,6 +35,151 @@ from src.schema import (
     LectureOutput,
 )
 
+from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
+import threading
+
+from src.extractors.base import ExtractorRegistry
+from src.schema import LectureOutput
+
+# Matches Week 2 confidence band cutoff ("low" < 0.45)
+UNCERTAIN_CONFIDENCE_THRESHOLD = 0.45
+
+
+def _infer_template_name(file_path: Path, result: LectureOutput) -> str:
+    """Assign a stable template identifier for Member A's SQLite table."""
+    if result.template:
+        return result.template
+    ext = file_path.suffix.lower()
+    if ext in {".txt", ".md"}:
+        return "text_notes_v1"
+    if ext in {".wav", ".mp3", ".m4a", ".mpeg", ".mpg", ".ogg", ".opus", ".flac", ".aac"}:
+        return "audio_lecture_v1"
+    return "unknown_v1"
+
+
+def route_record(
+    result: LectureOutput,
+    file_path: Optional[Path] = None,
+    uncertain_threshold: float = UNCERTAIN_CONFIDENCE_THRESHOLD,
+) -> Tuple[str, List[str]]:
+    """
+    Assign exactly one route: 'AUTO_ACCEPT' or 'HUMAN_REVIEW',
+    collecting every triggered reason in route_reasons.
+    """
+    reasons: List[str] = []
+
+    # 1. Pipeline / extraction error
+    if result.status != "success":
+        reasons.append(f"rule_failed:processing_error ({result.error or 'unknown error'})")
+
+    # 2. Required top-level fields null
+    if not result.lecture_id:
+        reasons.append("required_field_null:lecture_id")
+    if not result.audio_file:
+        reasons.append("required_field_null:audio_file")
+
+    # 3. Empty content
+    if result.status == "success" and not result.segments:
+        reasons.append("required_field_null:segments_empty")
+
+    # 4. Conflicts detected
+    if result.conflicts:
+        reasons.append(f"conflict_exists:{len(result.conflicts)}_conflict(s)")
+
+    # 5. Per-segment rules, nulls, and Week 2 confidence uncertainty
+    failed_rules = 0
+    null_text_segs = 0
+    uncertain_segs = 0
+
+    for idx, seg in enumerate(result.segments):
+        if seg.status == "needs_review" or seg.flag_reason or seg.terminology_suggestions:
+            failed_rules += 1
+        if seg.text is None or seg.null_reason is not None:
+            null_text_segs += 1
+        if seg.confidence_score is not None and seg.confidence_score < uncertain_threshold:
+            uncertain_segs += 1
+
+    if failed_rules > 0:
+        reasons.append(f"rule_failed:{failed_rules}_segment(s)_needs_review")
+    if null_text_segs > 0:
+        reasons.append(f"required_field_null:segment_text ({null_text_segs} segment(s))")
+    if uncertain_segs > 0:
+        reasons.append(
+            f"uncertain_field:confidence_below_{uncertain_threshold} ({uncertain_segs} segment(s))"
+        )
+
+    route = "HUMAN_REVIEW" if reasons else "AUTO_ACCEPT"
+
+    # Mutate result in-place so saved JSON & SQLite stay locked
+    if file_path is not None:
+        result.template = _infer_template_name(file_path, result)
+    result.route = route  # type: ignore[assignment]
+    result.route_reasons = reasons
+    result.review_required = (route == "HUMAN_REVIEW")
+
+    return route, reasons
+
+
+def process_record(
+    input_path: Path,
+    output_path: Optional[Path] = None,
+    lecture_id: Optional[str] = None,
+    model: Any = None,
+    use_preprocess: bool = True,
+    model_name: str = "small",
+    device: str = "cpu",
+    compute_type: str = "int8",
+    beam_size: int = 5,
+    vad_filter: bool = True,
+    use_nlp: bool = True,
+    glossary: Optional[dict] = None,
+    raw_dir: Optional[Path] = None,
+    compare_raw: bool = False,
+    rel_path: Optional[Path] = None,
+    raw_output: Optional[dict] = None,
+    registry: Optional[ExtractorRegistry] = None,
+    model_lock: Optional[threading.Lock] = None,
+) -> Dict[str, Any]:
+    """
+    Single entry point for the complete NEBULA pipeline.
+    Returns a locked JSON-ready dict containing all Week 2 fields plus:
+      - template
+      - route ('AUTO_ACCEPT' | 'HUMAN_REVIEW')
+      - route_reasons (list[str])
+    """
+    path = Path(input_path)
+    lec_id = lecture_id or path.stem
+    out_path = Path(output_path) if output_path is not None else Path("outputs") / f"{lec_id}.json"
+
+    result = process_file(
+        audio_path=path,
+        model=model,
+        output_path=out_path,
+        lecture_id=lec_id,
+        use_preprocess=use_preprocess,
+        model_name=model_name,
+        device=device,
+        compute_type=compute_type,
+        beam_size=beam_size,
+        vad_filter=vad_filter,
+        use_nlp=use_nlp,
+        glossary=glossary,
+        raw_dir=raw_dir,
+        compare_raw=compare_raw,
+        rel_path=rel_path,
+        raw_output=raw_output,
+        registry=registry,
+        model_lock=model_lock,
+    )
+
+    # Ensure template, route, and route_reasons are always populated and persisted
+    route_record(result, file_path=path)
+    save_output(result, out_path)
+
+    return result.model_dump()
+
+
 MODEL_LOCK = threading.Lock()
 
 
