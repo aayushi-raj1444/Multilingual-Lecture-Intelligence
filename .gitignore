@@ -23,3 +23,6 @@ outputs/eval_raw_32.csv
 # Integration transfer copy
 nebula_integration.zip
 /nebulagenesis-integration/
+
+# Temporary verification environment
+.venv-requirements-check/
