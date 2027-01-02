@@ -382,3 +382,36 @@ streamlit run app/streamlit_app.py
 
 # 4. Run full automated test suite (116 tests)
 python -m pytest -v
+
+## Week 3 Architecture: Dynamic Templates, Routing & Human Review
+
+Input Document (.wav / .mp3 / .m4a / .txt / .md)
+       │
+       ▼
+src/extractors/ (ExtractorRegistry: AudioExtractor / TextExtractor)
+       │
+       ▼
+src/templates/matcher.py  (difflib: headings, labels, layout)
+       ├── MATCHED_ACTIVE  ─────────────────────────┐ (0 LLM calls)
+       ├── MATCHED_DRAFT   ──► HUMAN_REVIEW ────────┤ (pending approve.py)
+       ├── AMBIGUOUS       ──► HUMAN_REVIEW ────────┤ (no guessing)
+       └── NO_MATCH        ──► generator.py (Ollama structured JSON)
+                                 ├── Offline / Error ──► HUMAN_REVIEW ([LLM OFFLINE])
+                                 └── Draft JSON      ──► validator.py (label + type check)
+                                                           ├── Invalid ──► HUMAN_REVIEW
+                                                           └── Valid   ──► Save DRAFT -> HUMAN_REVIEW
+                                                                                 │
+                                                                    python approve.py <template_id>
+                                                                                 ▼
+                                                                     Status promoted: DRAFT -> ACTIVE
+       │
+       ▼
+Reliability Engine (check.py, confidence.py, conflicts.py)
+       │
+       ▼
+pipeline.py: process_record() -> Routing Rule
+       ├── AUTO_ACCEPT   (0 failed rules, 0 conflicts, no null/uncertain fields)
+       └── HUMAN_REVIEW  (explicit route_reasons list -> Streamlit Review Queue)
+       │
+       ▼
+SQLite Persistence (data/nebula.db) & Verified JSON Output
