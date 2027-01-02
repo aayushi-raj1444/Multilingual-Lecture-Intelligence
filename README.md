@@ -7,53 +7,36 @@
 ## System Architecture
 
 ```text
-                AUDIO INPUT (.mp3 / .wav / .m4a)
-                              |
-                              v
-                    AUDIO PREPROCESSING              [Week 1]
-                - 16 kHz Mono Conversion (FFmpeg)
-                - Loudness Normalization
-                - Spectral Noise Reduction
-                - Acoustic Analysis (SNR, RMS, Clipping)
-                              |
-                              v
-                    SPEECH RECOGNITION               [Week 1]
-                  faster-whisper (CTranslate2)
-                - Built-in Silero VAD (Speech Detection)
-                - File-Level Language Detection
-                - Segment Timestamps
-                              |
-                              v
-                    TECHNICAL EXTRACTION             [Week 2]
-                - Technical Keyword Extraction
-                - Engineering Glossary Matching
-                              |
-                              v
-                     RELIABILITY ENGINE              [Week 3]
-                - Acoustic Health Rules (SNR / Volume)
-                - Model Consistency
-                  (no_speech_prob, compression_ratio)
-                - Domain Vocabulary Validation
-                              |
-                              v
-                  INITIAL STRUCTURED JSON            [Week 1+]
-               (Pydantic-Validated Output)
-                              |
-                +-------------+-------------+
-                |                           |
-                v                           v
-            ACCEPTED                     FLAGGED
-         (Auto-Approved)             (Needs Review)
-                |                           |
-                |                           v
-                |                    STREAMLIT APP   [Week 3]
-                |              (Human-in-the-Loop Queue:
-                |               Listen, Edit, Approve)
-                |                           |
-                +-------------+-------------+
-                              |
-                              v
-                    FINAL VERIFIED JSON
+Input Document (.wav / .mp3 / .m4a / .mpeg / .txt / .md)
+       │
+       ▼
+src/extractors/ (ExtractorRegistry: AudioExtractor / TextExtractor)
+       │
+       ▼
+src/templates/matcher.py  (difflib: headings, labels, layout)
+       ├── MATCHED_ACTIVE  ─────────────────────────┐ (0 LLM calls)
+       ├── MATCHED_DRAFT   ──► HUMAN_REVIEW ────────┤ (pending approve.py)
+       ├── AMBIGUOUS       ──► HUMAN_REVIEW ────────┤ (no guessing)
+       └── NO_MATCH        ──► generator.py (Ollama structured JSON)
+                                 ├── Offline / Error ──► HUMAN_REVIEW ([LLM OFFLINE])
+                                 └── Draft JSON      ──► validator.py (label + type check)
+                                                           ├── Invalid ──► HUMAN_REVIEW
+                                                           └── Valid   ──► Save DRAFT -> HUMAN_REVIEW
+                                                                                 │
+                                                                    python approve.py <template_id>
+                                                                                 ▼
+                                                                     Status promoted: DRAFT -> ACTIVE
+       │
+       ▼
+Reliability Engine (check.py, confidence.py, conflicts.py)
+       │
+       ▼
+pipeline.py: process_record() -> Routing Rule
+       ├── AUTO_ACCEPT   (0 failed rules, 0 conflicts, no null/uncertain fields)
+       └── HUMAN_REVIEW  (explicit route_reasons list -> Streamlit Review Queue)
+       │
+       ▼
+SQLite Persistence (data/nebula.db) & Verified JSON Output
 ```
 
 ---
@@ -181,9 +164,7 @@ python pipeline.py --input "temp\unseen_test\unseen_noisy_lecture.wav" --output-
 | Successful files | 1 |
 | Failed files | 0 |
 
-Validated JSON output:
-
-`outputs/unseen_test/unseen_noisy_lecture.json`
+Validated JSON output: `outputs/unseen_test/unseen_noisy_lecture.json`
 
 **Test limitation:** This was a newly generated noisy mixture, not a fully independent unseen recording. The speech source was an existing dataset lecture (`lecture_10.wav`) mixed with a separate noise recording.
 
@@ -202,7 +183,6 @@ An additional validation was performed using independently recorded speech and b
 
 ```powershell
 python pipeline.py --input "temp\unseen_test\unseen_clean.wav" --output-dir "outputs\unseen_independent_clean"
-
 python pipeline.py --input "temp\unseen_test\unseen_noisy.wav" --output-dir "outputs\unseen_independent_noisy"
 ```
 
@@ -228,12 +208,9 @@ python pipeline.py --input "temp\unseen_test\unseen_noisy.wav" --output-dir "out
 | CER | 0.04% | 0.52% |
 | Evaluation status | OK | OK |
 
-Evaluation report:
-
-`temp/unseen_test/independent_wer_cer.csv`
+Evaluation report: `temp/unseen_test/independent_wer_cer.csv`
 
 **Observations:**
-
 - Both recordings were successfully processed and identified as English.
 - The noisy recording showed higher transcription error than the clean recording.
 - Both recordings maintained low measured WER and CER.
@@ -291,8 +268,11 @@ python -m src.eval.evaluate --labels-dir data/labels --pred-dir outputs/w2_prepr
 
 # 4. Run full automated test suite (57 tests)
 python -m pytest -v
+```
 
-## Week 3 Reliability, SQLite & Streamlit Review UI
+---
+
+## Week 3: Reliability, SQLite & Streamlit Review UI
 
 - **Reliability & Confidence Docs:** See [`docs/reliability_rules.md`](docs/reliability_rules.md) for the full validation rules list, confidence score formula, and high-confidence wrong-output test results.
 - **Formal Buddy Check Log:** See [`CHECKS.md`](CHECKS.md) for edge-case verification results across audio features, slicing, SQLite storage, and reliability modules.
@@ -311,9 +291,12 @@ streamlit run app/streamlit_app.py
 python -m pytest -v
 ```
 
-## Week 4 Final Evaluation Results (`32` Labelled Clips)
+---
+
+## Week 4: Final Evaluation Results (`32` Labelled Clips)
 
 ### 1. WER / CER Benchmark (`src/eval/evaluate.py`)
+
 Evaluated on `32` UTF-8 ground-truth JSONs in `data/labels/` (`TOTAL FILES: 32 | FAILED/MISSING: 0`). Missing, failed, and corrupted predictions remain penalized at `100.00%` error.
 
 | Category | n | Baseline `--no-preprocess` (WER / CER) | Preprocessed (WER / CER) | Delta (WER / CER) |
@@ -338,8 +321,9 @@ Evaluated on `32` UTF-8 ground-truth JSONs in `data/labels/` (`TOTAL FILES: 32 |
 
 *\*Length-imbalance caveat:* All 5 high-WER positives are short Hindi clips (`1–3` segments), while English clips are longer; see [`docs/what_failed_report.md`](docs/what_failed_report.md) for full details.
 
-## Week 4 Reproduction Commands
+### Week 4 Reproduction Commands
 
+```powershell
 # 1. Run full automated test suite
 python -m pytest -v
 
@@ -354,6 +338,11 @@ python -m src.eval.eval_reliability --pred-dir outputs/w4_checked --eval-csv out
 
 # 5. Launch the Human-in-the-Loop Streamlit Review UI
 streamlit run app/streamlit_app.py
+```
+
+---
+
+## Multi-Input Extraction, Streaming & Concurrency
 
 ### 1. Modular Multi-Input Extraction (`src/extractors/`)
 - **`BaseExtractor` & `ExtractorRegistry` (`src/extractors/base.py`):** Abstract extractor interface and extension-based router (`is_supported()`, `get_extractor()`) so new formats can be plugged in without modifying `pipeline.py`.
@@ -369,49 +358,27 @@ streamlit run app/streamlit_app.py
 - **Per-Segment `ThreadPoolExecutor` (`src/extractors/audio.py`):** Runs independent per-segment acoustic feature extraction and WAV slicing in parallel while preserving original segment ordering and isolating per-segment errors.
 - **Batch Concurrency (`--workers N` in `pipeline.py`):** Optional multi-threaded batch execution (`default=1`). File I/O and preprocessing overlap across threads while `WhisperModel` inference is serialized behind `MODEL_LOCK` and SQLite writes remain on the main thread.
 
-### Reproduction Commands
+### Reproduction Commands (`batch.py`, `approve.py`, `pipeline.py`, `pytest`)
 
+```powershell
 # 1. Process a text/markdown file via TextExtractor (skips Whisper load)
 python pipeline.py --input README.md --output-dir outputs/test_text --no-preprocess
 
 # 2. Run concurrent batch processing with 2 worker threads
 python pipeline.py --input data/raw/hi --output-dir outputs/test_workers --workers 2 --no-preprocess
 
-# 3. Launch live-streaming Streamlit HITL Review UI
+# 3. Process a batch folder via process_record() / batch runner
+python batch.py data/new_docs
+
+# 4. Review a DRAFT template on 2–3 sample docs and promote DRAFT -> ACTIVE
+python approve.py draft_001 --samples data/new_docs/doc1.txt data/new_docs/doc2.txt data/new_docs/doc3.txt
+
+# 5. Launch live-streaming Streamlit HITL Review UI
 streamlit run app/streamlit_app.py
 
-# 4. Run full automated test suite (116 tests)
+# 6. Run dynamic template edge-case tests
+python -m pytest -v tests/test_templates.py
+
+# 7. Run full automated test suite
 python -m pytest -v
-
-## Week 3 Architecture: Dynamic Templates, Routing & Human Review
-
-Input Document (.wav / .mp3 / .m4a / .txt / .md)
-       │
-       ▼
-src/extractors/ (ExtractorRegistry: AudioExtractor / TextExtractor)
-       │
-       ▼
-src/templates/matcher.py  (difflib: headings, labels, layout)
-       ├── MATCHED_ACTIVE  ─────────────────────────┐ (0 LLM calls)
-       ├── MATCHED_DRAFT   ──► HUMAN_REVIEW ────────┤ (pending approve.py)
-       ├── AMBIGUOUS       ──► HUMAN_REVIEW ────────┤ (no guessing)
-       └── NO_MATCH        ──► generator.py (Ollama structured JSON)
-                                 ├── Offline / Error ──► HUMAN_REVIEW ([LLM OFFLINE])
-                                 └── Draft JSON      ──► validator.py (label + type check)
-                                                           ├── Invalid ──► HUMAN_REVIEW
-                                                           └── Valid   ──► Save DRAFT -> HUMAN_REVIEW
-                                                                                 │
-                                                                    python approve.py <template_id>
-                                                                                 ▼
-                                                                     Status promoted: DRAFT -> ACTIVE
-       │
-       ▼
-Reliability Engine (check.py, confidence.py, conflicts.py)
-       │
-       ▼
-pipeline.py: process_record() -> Routing Rule
-       ├── AUTO_ACCEPT   (0 failed rules, 0 conflicts, no null/uncertain fields)
-       └── HUMAN_REVIEW  (explicit route_reasons list -> Streamlit Review Queue)
-       │
-       ▼
-SQLite Persistence (data/nebula.db) & Verified JSON Output
+```
