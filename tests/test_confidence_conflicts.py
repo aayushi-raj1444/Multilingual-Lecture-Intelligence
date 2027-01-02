@@ -161,3 +161,48 @@ def test_d_two_pass_disagreement_preserves_both_values():
     assert c["start"] == 10.0 and c["end"] == 14.5
     assert "500 Hz" in (c["source_text"] or "")
     assert "50 Hz" in (c["source_text"] or "")
+
+
+def test_confidence_threshold_routes_segments_to_review(monkeypatch):
+    """Confidence below 0.82 requires review; 0.82 does not."""
+    import src.reliability.check as reliability_check
+
+    def make_lecture():
+        return LectureOutput(
+            lecture_id="confidence_threshold_test",
+            audio_file="test.wav",
+            preprocessed=True,
+            detected_language="en",
+            status="success",
+            segments=[
+                Segment(
+                    start=0.0,
+                    end=2.0,
+                    text="The signal frequency is important.",
+                    avg_logprob=-0.2,
+                    no_speech_prob=0.05,
+                    compression_ratio=1.2,
+                )
+            ],
+        )
+
+    def fake_confidence(score):
+        return lambda **kwargs: {
+            "confidence_score": score,
+            "components": {},
+        }
+
+    monkeypatch.setattr(
+        reliability_check, "compute_segment_confidence", fake_confidence(0.81)
+    )
+    low = reliability_check.evaluate_lecture_output(make_lecture())
+    assert low.segments[0].status == "needs_review"
+    assert low.review_required is True
+    assert "Low confidence" in low.segments[0].flag_reason
+
+    monkeypatch.setattr(
+        reliability_check, "compute_segment_confidence", fake_confidence(0.82)
+    )
+    boundary = reliability_check.evaluate_lecture_output(make_lecture())
+    assert boundary.segments[0].status == "accepted"
+    assert boundary.review_required is False
