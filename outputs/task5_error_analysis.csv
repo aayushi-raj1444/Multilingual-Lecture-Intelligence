@@ -1,0 +1,33 @@
+﻿lecture_id,audio_file,language,noise_level,wer_percent,cer_percent,route,route_reasons,mean_confidence,min_confidence,accepted_segments,review_segments,preliminary_category,check_outcome
+lecture_01,lecture_01.wav,en,clean,0.37,0.27,AUTO_ACCEPT,,0.9126,0.8741,17,0,Recognition,Missed by checks ? AUTO_ACCEPT
+lecture_02,lecture_02.wav,en,clean,2.8,0.58,AUTO_ACCEPT,,0.9009,0.8782,15,0,Recognition,Missed by checks ? AUTO_ACCEPT
+lecture_03,lecture_03.wav,en,clean,0.31,0.29,AUTO_ACCEPT,,0.8772,0.7819,23,0,Recognition,Missed by checks ? AUTO_ACCEPT
+lecture_04,lecture_04.wav,en,clean,0.93,0.34,AUTO_ACCEPT,,0.8928,0.7999,40,0,Recognition,Missed by checks ? AUTO_ACCEPT
+lecture_05,lecture_05.wav,en,clean,0.67,0.27,AUTO_ACCEPT,,0.8766,0.8141,25,0,Recognition,Missed by checks ? AUTO_ACCEPT
+lecture_06,lecture_06.wav,en,clean,1.71,0.69,HUMAN_REVIEW,conflict_exists:2_conflict(s) | rule_failed:1_segment(s)_needs_review,0.8757,0.7746,22,1,Recognition,Caught at sample level
+lecture_07,lecture_07.wav,en,clean,1.01,0.89,HUMAN_REVIEW,conflict_exists:1_conflict(s) | rule_failed:2_segment(s)_needs_review | required_field_null:segment_text (1 segment(s)),0.8809,0.5448,20,2,Recognition,Caught at sample level
+lecture_08,lecture_08.wav,en,clean,0.54,0.31,AUTO_ACCEPT,,0.8972,0.8588,23,0,Recognition,Missed by checks ? AUTO_ACCEPT
+lecture_09,lecture_09.wav,en,clean,1.62,0.84,HUMAN_REVIEW,conflict_exists:1_conflict(s) | rule_failed:1_segment(s)_needs_review,0.8799,0.8027,23,1,Recognition,Caught at sample level
+lecture_10,lecture_10.wav,en,clean,2.27,0.73,HUMAN_REVIEW,conflict_exists:1_conflict(s) | rule_failed:1_segment(s)_needs_review,0.898,0.8235,17,1,Recognition,Caught at sample level
+new_sample01,new_sample01.wav,en,clean,4.35,3.79,AUTO_ACCEPT,,0.8545,0.8545,2,0,Recognition,Missed by checks ? AUTO_ACCEPT
+new_sample02,new_sample02.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8668,0.8668,2,0,No transcript error,No transcript error to catch
+new_sample03,new_sample03.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8843,0.8656,2,0,No transcript error,No transcript error to catch
+new_sample04,new_sample04.wav,en,clean,4.55,3.7,AUTO_ACCEPT,,0.8457,0.8457,1,0,Recognition,Missed by checks ? AUTO_ACCEPT
+new_sample05,new_sample05.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8701,0.8514,2,0,No transcript error,No transcript error to catch
+new_sample06,new_sample06.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8668,0.8668,2,0,No transcript error,No transcript error to catch
+new_sample07,new_sample07.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8534,0.8534,2,0,No transcript error,No transcript error to catch
+new_sample08,new_sample08.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8713,0.8525,2,0,No transcript error,No transcript error to catch
+new_sample09,new_sample09.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8514,0.8326,2,0,No transcript error,No transcript error to catch
+new_sample10,new_sample10.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8736,0.8736,2,0,No transcript error,No transcript error to catch
+new_sample11,new_sample11.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8765,0.8765,2,0,No transcript error,No transcript error to catch
+new_sample12,new_sample12.wav,en,clean,0.0,0.0,AUTO_ACCEPT,,0.8465,0.8465,2,0,No transcript error,No transcript error to catch
+overlapped_lecture_01,overlapped_lecture_01.wav,en,noisy,0.73,0.41,AUTO_ACCEPT,,0.908,0.8662,17,0,Recognition,Missed by checks ? AUTO_ACCEPT
+overlapped_lecture_02,overlapped_lecture_02.wav,en,noisy,7.2,6.59,AUTO_ACCEPT,,0.9017,0.8783,15,0,Recognition,Missed by checks ? AUTO_ACCEPT
+overlapped_lecture_03,overlapped_lecture_03.wav,en,noisy,0.61,0.46,HUMAN_REVIEW,rule_failed:1_segment(s)_needs_review,0.8756,0.6379,22,1,Recognition,Caught at sample level
+overlapped_lecture_04,overlapped_lecture_04.wav,en,noisy,0.93,1.02,AUTO_ACCEPT,,0.8924,0.8004,40,0,Recognition,Missed by checks ? AUTO_ACCEPT
+overlapped_lecture_05,overlapped_lecture_05.wav,en,noisy,0.67,0.47,AUTO_ACCEPT,,0.8753,0.8039,24,0,Recognition,Missed by checks ? AUTO_ACCEPT
+sample_1,sample_1.mp3,hi,clean,54.84,24.1,HUMAN_REVIEW,conflict_exists:2_conflict(s) | rule_failed:2_segment(s)_needs_review,0.7839,0.7664,1,2,Recognition,Caught at sample level
+sample_2,sample_2.mp3,hi,clean,71.43,47.26,HUMAN_REVIEW,conflict_exists:1_conflict(s) | rule_failed:1_segment(s)_needs_review,0.7717,0.7717,0,1,Recognition,Caught at sample level
+sample_3,sample_3.mp3,hi,clean,82.76,51.85,HUMAN_REVIEW,rule_failed:3_segment(s)_needs_review,0.6979,0.6854,0,3,Recognition,Caught at sample level
+sample_4,sample_4.mp3,hi,clean,100.0,100.0,HUMAN_REVIEW,rule_failed:8_segment(s)_needs_review | required_field_null:segment_text (8 segment(s)),0.5744,0.5744,0,8,Recognition,Caught at sample level
+sample_5,sample_5.mp3,hi,clean,48.39,25.53,HUMAN_REVIEW,conflict_exists:3_conflict(s) | rule_failed:2_segment(s)_needs_review,0.7107,0.6994,0,2,Recognition,Caught at sample level

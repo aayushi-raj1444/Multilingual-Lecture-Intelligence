@@ -571,6 +571,9 @@ def evaluate_lecture_output(
         segment.confidence_score = conf["confidence_score"]
         segment.confidence_breakdown = conf["components"]
 
+        if segment.confidence_score is not None and segment.confidence_score < 0.82:
+            reasons.append(f"Low confidence ({segment.confidence_score:.3f} < 0.82)")
+
         if reasons or term_suggestions:
             segment.status = "needs_review"
         else:
@@ -887,6 +890,9 @@ def main() -> None:
             )
             seg["confidence_score"] = conf["confidence_score"]
             seg["confidence_breakdown"] = conf["components"]
+
+            if seg["confidence_score"] is not None and seg["confidence_score"] < 0.82:
+                reasons.append(f"Low confidence ({seg['confidence_score']:.3f} < 0.82)")
 
             if reasons or term_suggestions:
                 seg["status"] = "needs_review"
